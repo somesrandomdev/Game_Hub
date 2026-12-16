@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { UnoGame, GameError, buildDeck, buildFlipDeck, cardPoints, sanitizeSettings, COLORS, DARK_COLORS } = require('../src/game');
+const { UnoGame, GameError, BLANK_RULES, buildDeck, buildFlipDeck, cardPoints, sanitizeSettings, COLORS, DARK_COLORS } = require('../src/game');
 const { chooseMove, applyMove } = require('../src/ai');
 
 function seeded(seed) {
@@ -289,27 +289,27 @@ test('forced play forbids passing a playable drawn card', () => {
   assert.equal(g.view('a').canPass, false);
 });
 
-test('7-0 rule: seven swaps, zero rotates', () => {
-  const seven = card('red', '7');
+test('blank cards: swap with a chosen player, every hand moves along', () => {
+  const seven = card('wild', 'blank');
   const g = rig({
-    settings: { sevenZero: true },
+    settings: { blankRule: BLANK_RULES.indexOf('swapWith') },
     hands: { a: [seven, card('red', '1')], b: [card('blue', '2'), card('blue', '3'), card('blue', '4')], c: [card('green', '1')] },
     top: card('red', '5'),
   });
-  assert.throws(() => g.play('a', seven.id), /swap/);
-  g.play('a', seven.id, { target: 'b' });
+  assert.throws(() => g.play('a', seven.id, { color: 'red' }), /swap/);
+  g.play('a', seven.id, { color: 'red', target: 'b' });
   assert.equal(g.hands.a.length, 3);
   assert.equal(g.hands.b.length, 1);
   assert.ok(g.unoSafe.has('b'));
 
-  const zero = card('blue', '0');
+  const zero = card('wild', 'blank');
   const ha = [zero, card('red', '1')];
   const hb = [card('blue', '2'), card('blue', '3')];
   const hc = [card('green', '1'), card('green', '2'), card('green', '3')];
-  const g2 = rig({ settings: { sevenZero: true }, hands: { a: ha, b: hb, c: hc }, top: card('blue', '5') });
+  const g2 = rig({ settings: { blankRule: BLANK_RULES.indexOf('rotateHands') }, hands: { a: ha, b: hb, c: hc }, top: card('blue', '5') });
   const bIds = hb.map(c => c.id);
   const cIds = hc.map(c => c.id);
-  g2.play('a', zero.id);
+  g2.play('a', zero.id, { color: 'blue' });
   assert.equal(g2.hands.b.length, 1); // a's remaining card moved to b
   assert.deepEqual(g2.hands.c.map(c => c.id), bIds);
   assert.deepEqual(g2.hands.a.map(c => c.id), cIds);
@@ -396,8 +396,11 @@ test('randomized bot games keep every invariant', () => {
     { multiPlay: false, lastStanding: false },
     { stacking: true },
     { drawUntilPlayable: true, forcePlay: true },
-    { sevenZero: true, jumpIn: true },
-    { stacking: true, sevenZero: true, jumpIn: true, drawUntilPlayable: true, challenge: false },
+    { blank: true, blankRule: 0, jumpIn: true },
+    { stacking: true, blank: true, blankRule: 3, jumpIn: true, drawUntilPlayable: true, challenge: false },
+    { blank: true, blankRule: 1, lastStanding: true },
+    { blank: true, blankRule: 4 },
+    { blank: true, blankRule: 5, lastStanding: true },
     { startCards: 15, challenge: true },
   ];
   let games = 0;
@@ -429,9 +432,10 @@ test('randomized bot games keep every invariant', () => {
       } else {
         applyMove(g, g.current, chooseMove(g, g.current, rng));
       }
-      assert.equal(totalCards(g), 108, `card count broke in game ${seed}`);
+      const deck = 108 + (g.settings.blank ? 4 : 0);
+      assert.equal(totalCards(g), deck, `card count broke in game ${seed}`);
       const all = [...g.drawPile, ...g.discard, ...Object.values(g.hands).flat()].map(c => c.id);
-      assert.equal(new Set(all).size, 108, `duplicate card in game ${seed}`);
+      assert.equal(new Set(all).size, deck, `duplicate card in game ${seed}`);
       assert.ok(g.turn >= 0 && g.turn < g.players.length);
       assert.ok(COLORS.includes(g.color));
       assert.ok(g.pending.count >= 0);
@@ -583,18 +587,18 @@ test('last standing: draw cards and skips step over finished players', () => {
   assert.equal(h.current, 'b', 'c skips d, steps over a, lands on b');
 });
 
-test('last standing: 7-0 never hands cards to a finished player', () => {
-  const zero = card('red', '0');
-  const g = rig({ players: ['a', 'b', 'c', 'd'], settings: { lastStanding: true, sevenZero: true }, hands: { a: [], b: [zero, card('red', '1')], c: [card('red', '9'), card('blue', '3')], d: [card('red', '8')] }, top: card('red', '3'), turn: 1 });
+test('last standing: a blank card never hands cards to a finished player', () => {
+  const zero = card('wild', 'blank');
+  const g = rig({ players: ['a', 'b', 'c', 'd'], settings: { lastStanding: true, blankRule: BLANK_RULES.indexOf('rotateHands') }, hands: { a: [], b: [zero, card('red', '1')], c: [card('red', '9'), card('blue', '3')], d: [card('red', '8')] }, top: card('red', '3'), turn: 1 });
   g.finished = ['a'];
-  g.play('b', zero.id);
+  g.play('b', zero.id, { color: 'red' });
   assert.equal(g.hands.a.length, 0);
   assert.equal(g.hands.b.length + g.hands.c.length + g.hands.d.length, 4);
 
-  const seven = card('red', '7');
-  const h = rig({ settings: { lastStanding: true, sevenZero: true }, hands: { a: [], b: [seven, card('red', '1')], c: [card('red', '9')] }, top: card('red', '3'), turn: 1 });
+  const seven = card('wild', 'blank');
+  const h = rig({ settings: { lastStanding: true, blankRule: BLANK_RULES.indexOf('swapWith') }, hands: { a: [], b: [seven, card('red', '1')], c: [card('red', '9')] }, top: card('red', '3'), turn: 1 });
   h.finished = ['a'];
-  assert.throws(() => h.play('b', seven.id, { target: 'a' }), e => e.code === 'pickTarget');
+  assert.throws(() => h.play('b', seven.id, { color: 'red', target: 'a' }), e => e.code === 'pickTarget');
 });
 
 test('last standing: someone leaving can end the round', () => {
@@ -758,7 +762,7 @@ test('Draw One, and the Flip scoring', () => {
 });
 
 test('randomized Flip bot games keep every invariant', () => {
-  const ruleSets = [{}, { stacking: true }, { multiPlay: false, lastStanding: false }, { sevenZero: true, jumpIn: true, drawUntilPlayable: true }];
+  const ruleSets = [{}, { stacking: true }, { multiPlay: false, lastStanding: false }, { jumpIn: true, drawUntilPlayable: true }];
   let flips = 0;
   for (let seed = 1; seed <= 150; seed++) {
     const rng = seeded(seed * 7);
@@ -841,4 +845,67 @@ test('players change seats between rounds', () => {
     for (const id of ids) assert.ok(g.hands[id].length > 0);
   }
   assert.equal(moved, 5);
+});
+
+test('blank cards: in the deck when asked for, with the rule the host picked', () => {
+  assert.equal(buildDeck(4).filter(c => c.value === 'blank').length, 4);
+  assert.equal(totalCards(new UnoGame(['a', 'b'], { blank: true })), 112);
+  assert.equal(buildDeck().filter(c => c.value === 'blank').length, 0);
+  const rule = name => BLANK_RULES.indexOf(name);
+
+  // +20 on a player you pick: someone further on draws, and the next player still plays
+  let g = rig({ settings: { blank: true, blankRule: rule('draw20') }, hands: { a: [card('wild', 'blank'), card('red', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+  g.drawPile = buildDeck();
+  assert.throws(() => g.play('a', g.hands.a[0].id, { color: 'red' }), e => e.code === 'pickTarget');
+  const blank = g.hands.a[0];
+  g.play('a', blank.id, { color: 'red', target: 'c' });
+  assert.equal(g.hands.c.length, 21);
+  assert.equal(g.hands.b.length, 1);
+  assert.equal(g.current, 'b');
+  assert.equal(g.color, 'red');
+  // the pile shows what it did
+  assert.equal(g.view('b').top.effect, 'draw20');
+  // on the next player: they draw and lose their turn
+  g = rig({ settings: { blankRule: rule('draw20') }, hands: { a: [card('wild', 'blank'), card('red', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+  g.drawPile = buildDeck();
+  g.play('a', g.hands.a[0].id, { color: 'red', target: 'b' });
+  assert.equal(g.hands.b.length, 21);
+  assert.equal(g.current, 'c');
+
+  // everyone else draws 4
+  g = rig({ settings: { blankRule: rule('allDraw4') }, hands: { a: [card('wild', 'blank'), card('red', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+  g.drawPile = buildDeck();
+  g.play('a', g.hands.a[0].id, { color: 'red' });
+  assert.deepEqual([g.hands.b.length, g.hands.c.length], [5, 5]);
+  assert.equal(g.current, 'b');
+
+
+  // shuffle every hand together: as many cards as before, dealt evenly
+  g = rig({ settings: { blankRule: rule('shuffleHands') }, hands: { a: [card('wild', 'blank'), card('red', '1'), card('red', '4')], b: [card('red', '2')], c: [card('red', '3'), card('red', '8'), card('red', '9'), card('blue', '1')] }, top: card('blue', '5') });
+  g.play('a', g.hands.a[0].id, { color: 'red' });
+  const sizes = ['a', 'b', 'c'].map(id => g.hands[id].length);
+  assert.equal(sizes.reduce((x, y) => x + y), 7);
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1);
+
+  // play again
+  g = rig({ settings: { blankRule: rule('again') }, hands: { a: [card('wild', 'blank'), card('red', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+  g.play('a', g.hands.a[0].id, { color: 'red' });
+  assert.equal(g.current, 'a');
+
+  // player's choice: the play says which effect, and must say it
+  g = rig({ settings: { blankRule: rule('choice') }, hands: { a: [card('wild', 'blank'), card('red', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+  assert.throws(() => g.play('a', g.hands.a[0].id, { color: 'red' }), e => e.code === 'pickBlank');
+  g.play('a', g.hands.a[0].id, { color: 'red', blank: 'again' });
+  assert.equal(g.current, 'a');
+  assert.ok(g.events.some(e => e.type === 'blank' && e.effect === 'again'));
+});
+
+test('bots play blank cards, picking an effect when it is theirs to pick', () => {
+  for (const blankRule of BLANK_RULES.keys()) {
+    const g = rig({ settings: { blank: true, blankRule }, hands: { a: [card('wild', 'blank'), card('green', '1')], b: [card('red', '2')], c: [card('red', '3')] }, top: card('blue', '5') });
+    g.drawPile = buildDeck();
+    const move = chooseMove(g, 'a', seeded(blankRule + 3));
+    applyMove(g, 'a', move);
+    assert.ok(g.discard.some(c => c.value === 'blank'));
+  }
 });

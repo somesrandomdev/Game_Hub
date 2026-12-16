@@ -3,7 +3,7 @@
 ## What it is
 Game Night is a set of party games that friends play in the browser on the same Wi-Fi or a phone hotspot during a break. One PC runs a Node server (no dependencies, no internet needed). Everyone else opens a link on their phone or laptop, picks a game, types a name and joins a 4-letter room. An online mode shares the server through a Cloudflare tunnel link with a QR code.
 
-- **UNO Night** (2–10 players): full rules, UNO Flip (light and dark card sides), house rules (stacking, 7-0, jump-in, last one standing), bots, catching players who forget UNO
+- **UNO Night** (2–10 players): full rules, UNO Flip (light and dark card sides), house rules (stacking, blank cards, jump-in, last one standing), bots, catching players who forget UNO
 - **Monopoly Night** (2–8 players): auctions, trades, houses and hotels, mortgages, a 60-minute time limit so a game fits in a break
 - **Ludo Night** (2–16 players): a tournament of 4-player tables, re-seated every round, first to the target score wins
 

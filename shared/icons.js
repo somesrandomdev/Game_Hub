@@ -35,6 +35,7 @@ const PATHS = {
   refresh: '<path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5V7H14M6.5 20.5V17H10"/>',
   sort: '<path d="M7 5v14M4 16l3 3 3-3M15 19V5M12 8l3-3 3 3"/>',
   play: '<path d="M8 5.5v13l10-6.5z"/>',
+  pause: '<rect x="7" y="5.5" width="3.5" height="13" rx="1"/><rect x="13.5" y="5.5" width="3.5" height="13" rx="1"/>',
   swap: '<path d="M5 9h13M14.5 5.5L18 9l-3.5 3.5M19 15H6M9.5 11.5L6 15l3.5 3.5"/>',
   house: '<path d="M4.5 11L12 4.5 19.5 11M6.5 9.5V19.5h11V9.5"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/>',

@@ -569,6 +569,21 @@ details.addresses-fold .addresses { margin-top: var(--s2); }
   animation: dropIn var(--t-enter) var(--ease-out) both;
 }
 .conn-banner .icon { width: 18px; height: 18px; }
+.pause-veil {
+  position: absolute; inset: 0; z-index: 300;
+  display: grid; place-items: center; padding: var(--s3);
+  background: rgba(8, 10, 30, .72); backdrop-filter: blur(3px);
+  animation: popIn var(--t-enter) var(--ease-out) both;
+}
+.pause-veil.hidden { display: none; }
+.pause-box {
+  display: grid; justify-items: center; gap: var(--s2); text-align: center;
+  padding: var(--s4) var(--s5); background: var(--surface-2); border: 1px solid rgba(231, 178, 74, .6);
+  border-radius: 20px; box-shadow: var(--shadow);
+}
+.pause-box > .icon { width: 40px; height: 40px; color: var(--gold); }
+.pause-box h2 { margin: 0; }
+.pause-box p { margin: 0; }
 
 /* ---------- animation ---------- */
 @keyframes spin { to { rotate: 360deg; } }

@@ -499,6 +499,61 @@ html.gentle .uno-btn.hot { animation: none; }
 .card .sym.ul { text-decoration: underline; text-decoration-thickness: calc(var(--cw) * .04); text-underline-offset: calc(var(--cw) * .04); }
 .card .sym.plus { font-size: calc(var(--cw) * .4); letter-spacing: -1px; }
 .card.c-wild .sym { color: #fff; -webkit-text-stroke: calc(var(--cw) * .018) var(--ink); text-shadow: calc(var(--cw) * .03) calc(var(--cw) * .03) 0 var(--ink); }
+/* ---------- blank card: a brass card, its house rule drawn in ink on the white oval ---------- */
+/* the light falls on the middle of the card, so the white corner marks sit on deeper gold */
+.card.v-blank { --cc: #c8912f; background: linear-gradient(160deg, #b98227 0%, var(--gold) 30%, var(--gold-hi) 50%, var(--gold) 70%, #9c6a1c 100%); }
+.card.v-blank .oval { box-shadow: inset 0 0 0 calc(var(--cw) * .025) rgba(168, 116, 32, .5); }
+.card.v-blank .sym.blank-mark { color: var(--ink); -webkit-text-stroke: 0; text-shadow: none; }
+.card.v-blank .corner { color: #fff; font-size: calc(var(--cw) * .17); letter-spacing: -.04em; -webkit-text-stroke: calc(var(--cw) * .01) var(--ink); text-shadow: 1px 1px 0 var(--ink), 0 0 2px rgba(0, 0, 0, .5); }
+.card.v-blank .corner .ci svg { width: calc(var(--cw) * .22); height: calc(var(--cw) * .22); filter: drop-shadow(1px 1px 0 var(--ink)) drop-shadow(0 0 1px var(--ink)); }
+.card.v-blank.fx-draw20 .corner { font-size: calc(var(--cw) * .14); }
+/* the mark of an effect, sized by the font size of whatever holds it */
+.bx { display: grid; place-items: center; line-height: 1; color: inherit; }
+.bx-text { font: 900 .74em/1 var(--font-card); letter-spacing: -.04em; }
+.bx-text.wide { font-size: .6em; }
+.bx-svg svg { width: .96em; height: .96em; display: block; }
+.bx-all { gap: .04em; }
+.bx-all b { font: 900 .54em/1 var(--font-card); letter-spacing: -.03em; }
+.bx-all svg { width: .9em; height: .6em; display: block; }
+.card.v-blank.fx-choice .bx-text { font-style: italic; }
+
+/* the effect picker: a tile per effect, its mark on a little brass card */
+#modal-blank .modal-box { max-width: 680px; }
+.fx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); margin: var(--s3) 0; text-align: left; }
+@media (max-width: 460px) { .fx-grid { grid-template-columns: 1fr; } }
+.fx-tile {
+  appearance: none; font: inherit; color: var(--ink); cursor: pointer;
+  display: flex; align-items: center; gap: var(--s3); min-height: 72px; padding: var(--s2) var(--s3);
+  background: var(--paper-2); border: 1px solid var(--edge); border-radius: 14px; text-align: left;
+  transition: border-color var(--t-state), background var(--t-state), transform var(--t-state);
+}
+.fx-tile:hover { border-color: rgba(231, 178, 74, .7); background: rgba(231, 178, 74, .1); }
+.fx-tile:active { transform: scale(.98); }
+.fx-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fx-ico {
+  flex: none; display: grid; place-items: center; width: 46px; height: 60px; border-radius: 8px;
+  font-size: 34px; color: var(--dark);
+  background: radial-gradient(ellipse 44% 48% at 50% 50%, #fff 0 95%, transparent 100%), linear-gradient(160deg, #b98227 0%, var(--gold) 30%, var(--gold-hi) 50%, var(--gold) 70%, #9c6a1c 100%);
+  box-shadow: 0 0 0 1.5px var(--dark), 0 2px 6px rgba(0, 0, 0, .35);
+}
+.fx-ico .bx-text.wide { font-size: .44em; }
+.fx-txt { display: grid; gap: 2px; min-width: 0; }
+.fx-txt b { font-size: var(--text-md); font-weight: 700; }
+.fx-txt small { color: var(--ink-2); font-size: var(--text-xs); line-height: 1.35; }
+
+/* in the lobby the blank card's rows go across the whole panel, the card and what it does under them */
+.settings .blank-row, .blank-preview { grid-column: 1 / -1; }
+/* a long list on a phone: the words above it, the list across the whole row */
+@media (max-width: 560px) {
+  .setting.blank-rule { flex-direction: column; align-items: stretch; gap: var(--s2); }
+  .setting.blank-rule select { width: 100%; }
+}
+.blank-preview {
+  display: flex; align-items: center; gap: var(--s3); margin: var(--s2) 0; padding: var(--s2) var(--s3);
+  background: rgba(231, 178, 74, .08); border: 1px solid rgba(231, 178, 74, .28); border-radius: 12px; text-align: left;
+}
+.blank-preview.hidden { display: none; }
+.blank-preview .card { --cw: 52px; }
 .ci { display: block; }
 .card .sym.ci svg { width: 56%; height: auto; filter: drop-shadow(calc(var(--cw) * .02) calc(var(--cw) * .02) 0 var(--ink)); }
 .card .corner {

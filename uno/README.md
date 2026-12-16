@@ -17,7 +17,7 @@ UNO runs on the Game Night server at the repo root: double-click **`start.bat`**
 - **Game feel**: drag cards (or a whole multi-card group) onto the pile, cards fly on arcs and flip over mid-air, impacts with sparks, +2/+4 shake the screen, a big UNO! label, a direction ring that swings round on Reverse. The **Effects** switch in the ☰ menu turns all of it off (calm mode); it follows the system "reduce motion" setting until you flip it
 - A round table on dark felt inside a board-game box: opponents around it as paper seats with their avatar and card count, the colour in play as the table's border, the draw and discard piles in the middle, the discard pile ringed by a dotted arrow that turns with play. Under the table: whose turn it is, what to do, and the buttons. Your hand is at the bottom, on an arc; on a phone held upright a big hand sits on two rows
 - **Who can join** is the host's choice, as everywhere on Game Night: anyone, with a 4-digit code, or ask first. See the [main README](../README.md)
-- House rules: UNO only on the last card, stacking +2/+4, draw until playable, forced play, 7-0 swaps/rotations, jump-in, turn timer, starting hand size, UNO penalty
+- House rules: UNO only on the last card, stacking +2/+4, draw until playable, forced play, blank cards (+20, swap hands, rotate hands, shuffle all hands…), jump-in, turn timer, starting hand size, UNO penalty
 - **Bots** to fill seats or practice solo
 - **Autopilot** for anyone who disconnects; reload or reopen the page to take your seat back
 - Players who join mid-game are dealt in at the next round

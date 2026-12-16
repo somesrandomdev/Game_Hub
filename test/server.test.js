@@ -442,6 +442,58 @@ test('autopilot covers a disconnected player', { timeout: 30000 }, async () => {
   await post('action', { ...a, action: 'leave' });
 });
 
+test('the host can pause: no timer runs out, no move goes through, and the clock picks up after', { timeout: 30000 }, async () => {
+  const { host, guest, hc } = await pair();
+  const gc = listen(guest);
+  await post('action', { ...host, action: 'settings', settings: { turnTimer: 2 } });
+  await post('action', { ...host, action: 'start' });
+  const s0 = await hc.waitFor(s => s.game && s.game.phase === 'play');
+  // only the host may pause
+  assert.equal((await post('action', { ...guest, action: 'pause', on: true })).data.code, 'hostOnly');
+  assert.equal((await post('action', { ...host, action: 'pause', on: true })).status, 200);
+  const sp = await hc.waitFor(s => s.paused);
+  assert.equal(sp.paused.by, host.id);
+  // moves are held back while paused
+  const cur = s0.game.current === host.id ? host : guest;
+  assert.equal((await post('action', { ...cur, action: 'draw' })).data.code, 'paused');
+  // well past the 2-second turn timer: nothing happened
+  await sleep(3000);
+  assert.ok(!hc.latest.game.events.some(e => e.type === 'timeout'));
+  assert.equal((await post('action', { ...host, action: 'pause', on: false })).status, 200);
+  const sr = await hc.waitFor(s => !s.paused);
+  // the turn's clock moved on by the pause, so the turn isn't already over
+  assert.ok(sr.game.turnStartedAt >= s0.game.turnStartedAt + 2900);
+  await hc.waitFor(s => s.game.events.some(e => e.type === 'timeout'), 8000);
+  assert.ok(hc.chats.some(m => m.code === 'paused') && hc.chats.some(m => m.code === 'resumed'));
+  hc.close();
+  gc.close();
+  await post('action', { ...host, action: 'lobby' });
+  await post('action', { ...guest, action: 'leave' });
+  await post('action', { ...host, action: 'leave' });
+});
+
+test('a blank card played through the server keeps the effect and the player picked', { timeout: 30000 }, async () => {
+  const { host, guest, hc } = await pair();
+  await post('action', { ...host, action: 'settings', settings: { blank: true, blankRule: 0 } });
+  await post('action', { ...host, action: 'start' });
+  await hc.waitFor(s => s.game && s.game.phase === 'play');
+  const g = rooms.get(host.code).game;
+  g.hands[host.id].push({ id: 7001, color: 'wild', value: 'blank' }, { id: 7002, color: 'red', value: '1' });
+  g.turn = g.players.indexOf(host.id);
+  g.pending = { count: 0, type: null };
+  g.challenge = null;
+  g.drawn = null;
+  const before = g.hands[guest.id].length;
+  const r = await post('action', { ...host, action: 'play', cardIds: [7001], color: 'red', blank: 'draw20', target: guest.id });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(g.hands[guest.id].length, before + 20);
+  assert.ok(g.events.some(e => e.type === 'blank' && e.effect === 'draw20' && e.target === guest.id));
+  hc.close();
+  await post('action', { ...host, action: 'lobby' });
+  await post('action', { ...guest, action: 'leave' });
+  await post('action', { ...host, action: 'leave' });
+});
+
 test('long polling: held polls get updates as they happen, and a stop marks you away', { timeout: 30000 }, async () => {
   const host = (await post('create', { name: 'Poller' })).data;
   const { ticket } = (await post('ticket', host)).data;

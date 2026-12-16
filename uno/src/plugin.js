@@ -19,6 +19,11 @@ module.exports = {
   defaults: DEFAULT_SETTINGS,
   sanitizeSettings,
   create: (ids, settings) => new UnoGame(ids, settings),
+  // the host paused for `ms`: the turn timer and the UNO grace move on by as much
+  shiftClock(g, ms) {
+    if (g.turnStartedAt) g.turnStartedAt += ms;
+    if (g.vulnerableAt) g.vulnerableAt += ms;
+  },
   startMessage: settings => ({ code: 'gameOn', params: { target: settings.targetScore } }),
 
   action(room, m, body) {
@@ -26,7 +31,7 @@ module.exports = {
     if (!g) throw new GameError('noGame');
     switch (body.action) {
       case 'play':
-        g.play(m.id, [].concat(body.cardIds ?? body.cardId).slice(0, 20), { color: body.color, flipColor: body.flipColor, target: body.target, uno: Boolean(body.uno) });
+        g.play(m.id, [].concat(body.cardIds ?? body.cardId).slice(0, 20), { color: body.color, flipColor: body.flipColor, target: body.target, blank: body.blank, uno: Boolean(body.uno) });
         return true;
       case 'draw': g.draw(m.id); return true;
       case 'pass': g.pass(m.id); return true;

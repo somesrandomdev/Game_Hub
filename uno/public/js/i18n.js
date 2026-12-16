@@ -45,8 +45,24 @@ const en = {
   'set.drawUntilPlayable.hint': 'Keep drawing until you can play',
   'set.forcePlay': 'Forced play',
   'set.forcePlay.hint': 'A playable drawn card must be played',
-  'set.sevenZero': '7-0 rule',
-  'set.sevenZero.hint': '7 swaps hands, 0 rotates all hands',
+  'set.blank': 'Turn on the blank card',
+  'set.blank.hint': '4 wild cards with a house rule you pick (classic deck)',
+  'set.blankRule': 'Blank card rule',
+  'set.blankRule.hint': 'What a blank card does when it is played',
+  'blank.choice': 'Player\'s choice',
+  'blank.draw20': '+20 on a player',
+  'blank.allDraw4': 'Everyone else draws 4',
+  'blank.shuffleHands': 'Shuffle every hand together',
+  'blank.swapWith': 'Swap hands',
+  'blank.rotateHands': 'Every hand moves along',
+  'blank.again': 'Play again',
+  'blank.choice.desc': 'Whoever plays it picks one of the effects',
+  'blank.draw20.desc': 'The player you pick draws 20 cards',
+  'blank.allDraw4.desc': 'Only you get away: every opponent takes 4 cards',
+  'blank.swapWith.desc': 'Trade your hand with the player you pick',
+  'blank.rotateHands.desc': 'Every hand passes to the next player',
+  'blank.shuffleHands.desc': 'All hands are mixed and dealt back out',
+  'blank.again.desc': 'Everyone else is skipped: you go again',
   'set.jumpIn': 'Jump-in',
   'set.jumpIn.hint': 'Play an identical card out of turn',
   'set.flip': 'UNO Flip',
@@ -140,7 +156,14 @@ const en = {
   'toast.challengeOk': 'Challenge! {a} vs {b}: bluff caught (+4)',
   'toast.challengeBad': 'Challenge! {a} vs {b}: it was legal (+6)',
   'toast.swap': 'Hand swap: {a} and {b}',
-  'toast.rotate': 'Zero! Every hand moves along',
+  'toast.rotate': 'Every hand moves along',
+  'toast.blank': '{name}\'s blank card: {effect}',
+  'toast.blank.draw20': '{name} hits {target} with +20!',
+  'toast.blankMe': 'Your blank card: {effect}',
+  'toast.blankMe.draw20': 'You hit {target} with +20!',
+  'toast.blankHitMe.draw20': '{name} hits you with +20!',
+  'toast.swapMe': 'You swap hands with {b}',
+  'toast.swapHitMe': '{a} swaps hands with you',
   'toast.timeoutMe': 'Time\'s up! Autopilot played for you',
   'toast.timeout': '{name} ran out of time',
   'toast.reshuffle': 'Discard pile shuffled back into the deck',
@@ -161,22 +184,25 @@ const en = {
   'log.reason.wildColor': ' (draw color)',
   'log.reason.caught': ' (forgot UNO)',
   'log.reason.challenge': ' (challenge)',
+  'log.reason.blank': ' (blank card)',
   'log.flip': p => `<b>Flip!</b> ${p.dark ? 'Dark' : 'Light'} side up, ${p.color}`,
   'log.pass': p => `${p.who} passed`,
-  'log.skip': p => `${p.who} was skipped`,
+  'log.skip': p => (p.me ? 'You were skipped' : `${p.who} was skipped`),
   'log.reverse': 'Direction reversed',
-  'log.uno': '<b>{who} called UNO!</b>',
-  'log.caught': p => `${p.by} caught ${p.who} without UNO`,
+  'log.uno': p => `<b>${p.who} called UNO!</b>`,
+  'log.caught': p => (p.byMe ? `You caught ${p.who} without UNO` : p.whoMe ? `${p.by} caught you without UNO` : `${p.by} caught ${p.who} without UNO`),
   'log.challenge': p => `${p.who} challenged ${p.target}: ${p.ok ? 'bluff caught' : 'it was legal'}`,
-  'log.swap': 'Hand swap: {who} and {target}',
+  'log.swap': p => (p.me ? `You swapped hands with ${p.target}` : p.targetMe ? `${p.who} swapped hands with you` : `Hand swap: ${p.who} and ${p.target}`),
   'log.rotate': 'All hands rotated',
-  'log.jumpIn': '{who} jumped in!',
-  'log.timeout': '{who} ran out of time',
+  'log.blank': p => (p.me ? `You target ${p.target}` : p.targetMe ? `${p.who} targets you` : `${p.who} targets ${p.target}`),
+  'log.shuffleHands': 'All hands shuffled and dealt back',
+  'log.jumpIn': p => `${p.who} jumped in!`,
+  'log.timeout': p => `${p.who} ran out of time`,
   'log.reshuffle': 'Deck reshuffled',
   'log.roundStart': '<b>Round {n}</b>, {dealer} dealt. First card: {card}',
   'log.roundOver': p => `<b>${p.who} won the round</b> (+${p.pts} pts)${p.over ? '. Game over!' : ''}`,
-  'log.finished': p => `<b>${p.who} is out</b> ${ordEn(p.place)} (+${p.pts} pts)`,
-  'log.lastOne': p => `<b>${p.who} is the last one holding cards</b> (0 pts)${p.over ? '. Game over!' : ''}`,
+  'log.finished': p => `<b>${p.me ? 'You\'re' : `${p.who} is`} out</b> ${ordEn(p.place)} (+${p.pts} pts)`,
+  'log.lastOne': p => `<b>${p.me ? 'You\'re' : `${p.who} is`} the last one holding cards</b> (0 pts)${p.over ? '. Game over!' : ''}`,
   'log.bonus': p => `${p.who} · ${p.label} +${p.pts}`,
   'log.abandoned': 'Game ended: not enough players',
   'log.leave': 'A player left the game',
@@ -196,6 +222,9 @@ const en = {
   'modal.pickColor': 'Pick a color',
   'modal.pickColorFlip': 'A wild turned up: pick its color',
   'modal.swapWith': 'Swap hands with…',
+  'modal.pickBlank': 'What does your blank card do?',
+  'modal.draw20Who': 'Who draws 20?',
+  'err.pickBlank': 'Pick what the blank card does',
 
   // ---------- results ----------
   'res.gameOverTitle': 'Game over',
@@ -242,8 +271,9 @@ const en = {
   'value.wildColor': 'Wild Draw Color',
   'value.skipAll': 'Skip Everyone',
   'value.flip': 'Flip',
+  'value.blank': 'blank card',
   cardName: ({ color, value }) => {
-    const wild = { wild: 'Wild', wild4: 'Wild Draw Four', wild2: 'Wild Draw Two', wildColor: 'Wild Draw Color' }[value];
+    const wild = { wild: 'Wild', wild4: 'Wild Draw Four', wild2: 'Wild Draw Two', wildColor: 'Wild Draw Color', blank: 'Blank card' }[value];
     if (wild) return wild;
     const v = { skip: 'Skip', reverse: 'Reverse', draw2: 'Draw Two', draw1: 'Draw One', draw5: 'Draw Five', skipAll: 'Skip Everyone', flip: 'Flip' }[value] || value;
     return `${cap(COLOR_EN[color])} ${v}`;
@@ -301,7 +331,7 @@ const en = {
       <li><b>Stacking</b>: answer a +2 with a +2 or +4, or a +4 with a +4. The penalty grows until someone can't stack.</li>
       <li><b>Draw until playable</b>: keep drawing until you get a card you can play.</li>
       <li><b>Forced play</b>: if the drawn card is playable, you must play it.</li>
-      <li><b>7-0</b>: a 7 swaps your hand with a player of your choice; a 0 passes every hand along in the direction of play.</li>
+      <li><b>Blank cards</b>: wild cards with a rule the host picks (+20 on the player you pick, everyone else draws 4, swap hands with a player of your choice, every hand moves along in the direction of play, shuffle all hands together, play again), or that the player picks when playing one.</li>
       <li><b>Jump-in</b>: holding the exact same card (color and number) as the top card? Play it any time, even out of turn. Play continues from you.</li>
       <li><b>Turn timer</b>: when time runs out, autopilot moves for you.</li>
     </ul>
@@ -365,8 +395,24 @@ const fr = {
   'set.drawUntilPlayable.hint': 'Continue de piocher tant que tu ne peux pas jouer',
   'set.forcePlay': 'Jeu obligatoire',
   'set.forcePlay.hint': 'Une carte piochée jouable doit être jouée',
-  'set.sevenZero': 'Règle du 7-0',
-  'set.sevenZero.hint': 'Le 7 échange deux mains, le 0 fait tourner toutes les mains',
+  'set.blank': 'Activer la carte vierge',
+  'set.blank.hint': '4 jokers avec la règle maison de ton choix (jeu classique)',
+  'set.blankRule': 'Règle des cartes vierges',
+  'set.blankRule.hint': 'Ce que fait une carte vierge quand on la joue',
+  'blank.choice': 'Au choix du joueur',
+  'blank.draw20': '+20 sur un joueur',
+  'blank.allDraw4': 'Tous les autres piochent 4',
+  'blank.shuffleHands': 'Toutes les mains mélangées',
+  'blank.swapWith': 'Échanger sa main',
+  'blank.rotateHands': 'Toutes les mains tournent',
+  'blank.again': 'Rejouer',
+  'blank.choice.desc': 'Celui qui la joue choisit un des effets',
+  'blank.draw20.desc': 'Le joueur de ton choix pioche 20 cartes',
+  'blank.allDraw4.desc': 'Toi seul y échappes : chaque adversaire prend 4 cartes',
+  'blank.swapWith.desc': 'Échange ta main avec le joueur de ton choix',
+  'blank.rotateHands.desc': 'Chaque main passe au joueur suivant',
+  'blank.shuffleHands.desc': 'Toutes les mains sont mélangées puis redistribuées',
+  'blank.again.desc': 'Tous les autres passent : tu rejoues',
   'set.jumpIn': 'Interception',
   'set.jumpIn.hint': 'Joue une carte identique même hors de ton tour',
   'set.flip': 'UNO Flip',
@@ -460,7 +506,14 @@ const fr = {
   'toast.challengeOk': 'Contestation ! {a} contre {b} : bluff démasqué (+4)',
   'toast.challengeBad': 'Contestation ! {a} contre {b} : le +4 était légal (+6)',
   'toast.swap': 'Échange de mains : {a} et {b}',
-  'toast.rotate': 'Zéro ! Toutes les mains tournent',
+  'toast.rotate': 'Toutes les mains tournent',
+  'toast.blank': 'Carte vierge de {name} : {effect}',
+  'toast.blank.draw20': '{name} colle un +20 à {target} !',
+  'toast.blankMe': 'Ta carte vierge : {effect}',
+  'toast.blankMe.draw20': 'Tu colles un +20 à {target} !',
+  'toast.blankHitMe.draw20': '{name} te colle un +20 !',
+  'toast.swapMe': 'Tu échanges ta main avec {b}',
+  'toast.swapHitMe': '{a} échange sa main avec toi',
   'toast.timeoutMe': 'Temps écoulé ! Le pilote auto a joué pour toi',
   'toast.timeout': '{name} a dépassé le temps',
   'toast.reshuffle': 'La défausse est remélangée dans la pioche',
@@ -471,8 +524,8 @@ const fr = {
   'toast.finished': p => `${p.name} est sorti (${ordFr(p.place)})`,
 
   // ---------- historique ----------
-  'log.play': p => `${p.who} a joué <b>${p.card}</b>${p.color ? ` en ${p.color}` : ''}`,
-  'log.draw': p => `${p.who} a pioché ${p.n} carte${s(p.n)}${p.reason}`,
+  'log.play': p => `${p.me ? 'Tu as' : `${p.who} a`} joué <b>${p.card}</b>${p.color ? ` en ${p.color}` : ''}`,
+  'log.draw': p => `${p.me ? 'Tu as' : `${p.who} a`} pioché ${p.n} carte${s(p.n)}${p.reason}`,
   'log.reason.draw2': ' (+2)',
   'log.reason.wild4': ' (+4)',
   'log.reason.draw1': ' (+1)',
@@ -481,22 +534,25 @@ const fr = {
   'log.reason.wildColor': ' (pioche couleur)',
   'log.reason.caught': ' (oubli du UNO)',
   'log.reason.challenge': ' (contestation)',
+  'log.reason.blank': ' (carte vierge)',
   'log.flip': p => `<b>Flip !</b> Côté ${p.dark ? 'obscur' : 'clair'}, ${p.color}`,
-  'log.pass': p => `${p.who} a passé`,
-  'log.skip': p => `${p.who} passe son tour`,
+  'log.pass': p => (p.me ? 'Tu as passé' : `${p.who} a passé`),
+  'log.skip': p => (p.me ? 'Tu passes ton tour' : `${p.who} passe son tour`),
   'log.reverse': 'Sens inversé',
-  'log.uno': '<b>{who} a dit UNO !</b>',
-  'log.caught': p => `${p.by} a eu ${p.who} sans UNO`,
-  'log.challenge': p => `${p.who} a contesté le coup de ${p.target} : ${p.ok ? 'bluff démasqué' : 'il était légal'}`,
-  'log.swap': 'Échange de mains : {who} et {target}',
+  'log.uno': p => `<b>${p.me ? 'Tu as' : `${p.who} a`} dit UNO !</b>`,
+  'log.caught': p => (p.byMe ? `Tu as eu ${p.who} sans UNO` : p.whoMe ? `${p.by} t'a eu sans UNO` : `${p.by} a eu ${p.who} sans UNO`),
+  'log.challenge': p => `${p.me ? 'Tu as' : `${p.who} a`} contesté le coup de ${p.target} : ${p.ok ? 'bluff démasqué' : 'il était légal'}`,
+  'log.swap': p => (p.me ? `Tu échanges ta main avec ${p.target}` : p.targetMe ? `${p.who} échange sa main avec toi` : `Échange de mains : ${p.who} et ${p.target}`),
   'log.rotate': 'Toutes les mains ont tourné',
-  'log.jumpIn': '{who} a intercepté !',
-  'log.timeout': '{who} a dépassé le temps',
+  'log.blank': p => (p.me ? `Tu vises ${p.target}` : p.targetMe ? `${p.who} te vise` : `${p.who} vise ${p.target}`),
+  'log.shuffleHands': 'Toutes les mains mélangées et redistribuées',
+  'log.jumpIn': p => (p.me ? 'Tu as intercepté !' : `${p.who} a intercepté !`),
+  'log.timeout': p => (p.me ? 'Tu as dépassé le temps' : `${p.who} a dépassé le temps`),
   'log.reshuffle': 'Pioche remélangée',
   'log.roundStart': '<b>Manche {n}</b>, {dealer} distribue. Première carte : {card}',
-  'log.roundOver': p => `<b>${p.who} a gagné la manche</b> (+${p.pts} pts)${p.over ? '. Partie terminée !' : ''}`,
-  'log.finished': p => `<b>${p.who} est sorti</b> ${ordFr(p.place)} (+${p.pts} pts)`,
-  'log.lastOne': p => `<b>${p.who} est le dernier à avoir des cartes</b> (0 pt)${p.over ? '. Partie terminée !' : ''}`,
+  'log.roundOver': p => `<b>${p.me ? 'Tu as' : `${p.who} a`} gagné la manche</b> (+${p.pts} pts)${p.over ? '. Partie terminée !' : ''}`,
+  'log.finished': p => `<b>${p.me ? 'Tu es' : `${p.who} est`} sorti</b> ${ordFr(p.place)} (+${p.pts} pts)`,
+  'log.lastOne': p => `<b>${p.me ? 'Tu es' : `${p.who} est`} le dernier à avoir des cartes</b> (0 pt)${p.over ? '. Partie terminée !' : ''}`,
   'log.bonus': p => `${p.who} · ${p.label} +${p.pts}`,
   'log.abandoned': 'Partie arrêtée : plus assez de joueurs',
   'log.leave': 'Un joueur a quitté la partie',
@@ -516,6 +572,9 @@ const fr = {
   'modal.pickColor': 'Choisis une couleur',
   'modal.pickColorFlip': 'Un joker est apparu : choisis sa couleur',
   'modal.swapWith': 'Échanger ta main avec…',
+  'modal.pickBlank': 'Que fait ta carte vierge ?',
+  'modal.draw20Who': 'Qui pioche 20 ?',
+  'err.pickBlank': 'Choisis ce que fait la carte vierge',
 
   // ---------- résultats ----------
   'res.gameOverTitle': 'Partie terminée',
@@ -562,8 +621,9 @@ const fr = {
   'value.wildColor': 'Joker Pioche Couleur',
   'value.skipAll': 'Passe pour tous',
   'value.flip': 'Flip',
+  'value.blank': 'carte vierge',
   cardName: ({ color, value }) => {
-    const wild = { wild: 'Joker', wild4: 'Super Joker +4', wild2: 'Joker +2', wildColor: 'Joker Pioche Couleur' }[value];
+    const wild = { wild: 'Joker', wild4: 'Super Joker +4', wild2: 'Joker +2', wildColor: 'Joker Pioche Couleur', blank: 'Carte vierge' }[value];
     if (wild) return wild;
     if (value === 'skip') return `Passe ton tour ${COLOR_FR[color]}`;
     if (value === 'skipAll') return `Passe pour tous ${COLOR_FR[color]}`;
@@ -645,7 +705,7 @@ const fr = {
       <li><b>Cumul</b> : réponds à un +2 par un +2 ou un +4, ou à un +4 par un +4. La pénalité grossit jusqu'à ce que quelqu'un ne puisse plus cumuler.</li>
       <li><b>Piocher jusqu'à pouvoir jouer</b> : continue de piocher jusqu'à avoir une carte jouable.</li>
       <li><b>Jeu obligatoire</b> : si la carte piochée est jouable, tu dois la jouer.</li>
-      <li><b>7-0</b> : un 7 échange ta main avec le joueur de ton choix ; un 0 fait passer toutes les mains au voisin dans le sens du jeu.</li>
+      <li><b>Cartes vierges</b> : des jokers avec une règle choisie par l'hôte (+20 sur le joueur de ton choix, tous les autres piochent 4, échanger sa main avec le joueur de son choix, toutes les mains passent au voisin dans le sens du jeu, toutes les mains mélangées, rejouer), ou par le joueur au moment de la jouer.</li>
       <li><b>Interception</b> : tu as exactement la même carte (couleur et numéro) que celle du dessus ? Pose-la quand tu veux, même hors de ton tour. Le jeu reprend après toi.</li>
       <li><b>Chrono par tour</b> : quand le temps est écoulé, le pilote auto joue pour toi.</li>
     </ul>

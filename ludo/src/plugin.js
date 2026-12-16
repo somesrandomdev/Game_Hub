@@ -39,6 +39,10 @@ module.exports = {
   defaults: DEFAULT_SETTINGS,
   sanitizeSettings,
   create: (ids, settings) => new LudoGame(ids, settings),
+  shiftClock(g, ms) {
+    for (const t of g.tables) if (t.turnStartedAt) t.turnStartedAt += ms;
+    if (g.roundEndedAt) g.roundEndedAt += ms;
+  },
   startMessage: settings => ({ code: 'ludoOn', params: { target: settings.target } }),
 
   action(room, m, body) {

@@ -213,6 +213,10 @@ export function createShell(cfg) {
     else $('#game-body').appendChild(node);                                         // its board
   }
   template.remove();
+  // the host's pause: over the board, under the top bar (chat and menu stay at hand)
+  $('#game-body').insertAdjacentHTML('beforeend', `<div id="pause-veil" class="pause-veil hidden" role="status">
+    <div class="pause-box">${icon('pause')}<h2 data-i18n="pause.title"></h2><p id="pause-by" class="muted"></p>
+    <button id="btn-resume" class="btn primary big" type="button">${icon('play')}<span data-i18n="pause.resume"></span></button></div></div>`);
 
   // ---------- helpers ----------
   const me = () => app.state?.me;
@@ -467,6 +471,7 @@ export function createShell(cfg) {
     if (s.game) {
       showScreen('game');
       $('#g-code').textContent = s.code;
+      renderPause(s);
     } else {
       showScreen('lobby');
       renderLobby(s);
@@ -474,6 +479,16 @@ export function createShell(cfg) {
     renderRequests();
     if (isOpen('menu')) renderMenu();
     cfg.onState(s, prev);
+  }
+
+  function renderPause(s) {
+    const p = s.paused;
+    $('#pause-veil').classList.toggle('hidden', !p);
+    document.body.classList.toggle('is-paused', Boolean(p));
+    if (!p) return;
+    const by = p.by === app.state.me ? t('pause.byMe') : t('pause.by', { name: nameOf(p.by) });
+    $('#pause-by').textContent = isHost() ? by : `${by} · ${t('pause.wait')}`;
+    $('#btn-resume').classList.toggle('hidden', !isHost());
   }
 
   // ---------- screens ----------
@@ -1128,7 +1143,10 @@ export function createShell(cfg) {
     rows.push(row('book', t('menu.rules'), 'data-menu="rules"'));
     for (const extra of cfg.menuExtras || []) if (!extra.show || extra.show(s)) rows.push(row(extra.icon, extra.label(), `data-menu-extra="${cfg.menuExtras.indexOf(extra)}"`));
     rows.push(row('expand', t('menu.fullscreen'), 'data-menu="fullscreen"'));
-    if (s && isHost() && playing) rows.push(`<div class="menu-sep"></div>${row('stop', t('menu.end'), 'data-menu="end"')}`);
+    if (s && isHost() && playing) {
+      rows.push(`<div class="menu-sep"></div>${s.paused ? row('play', t('menu.resume'), 'data-menu="resume"') : row('pause', t('menu.pause'), 'data-menu="pause"')}`);
+      rows.push(row('stop', t('menu.end'), 'data-menu="end"'));
+    }
     $('#menu-list').innerHTML = rows.join('');
     $('#menu-room').classList.toggle('hidden', !s);
     $('#menu-code').textContent = s?.code || '';
@@ -1148,7 +1166,9 @@ export function createShell(cfg) {
     renderRoomList();
     renderAddresses();
     renderVoice();
+    labelSettings();   // the options of the rules' lists are words too
     if (app.state) renderLobby(app.state);
+    if (app.state?.game) renderPause(app.state);
     if (isOpen('menu')) renderMenu();
     renderRequests();
     const chat = $('#chat-list');
@@ -1202,6 +1222,7 @@ export function createShell(cfg) {
 
     $('#btn-add-bot').addEventListener('click', () => act('addBot'));
     $('#btn-start').addEventListener('click', () => act('start'));
+    $('#btn-resume').addEventListener('click', () => act('pause', { on: false }));
     $('#lobby-players').addEventListener('click', e => {
       const k = e.target.closest('[data-kick]');
       if (k && confirmTap(k, t('confirm.sure'))) act('kick', { target: k.dataset.kick });
@@ -1262,6 +1283,8 @@ export function createShell(cfg) {
         else document.documentElement.requestFullscreen?.().catch(() => toast(t('toast.fullscreenNA'), 'error'));
         closeModal('menu');
       },
+      pause: () => { closeModal('menu'); act('pause', { on: true }); },
+      resume: () => { closeModal('menu'); act('pause', { on: false }); },
       // ends the game for everyone: the button asks for a second tap
       end: e => { if (confirmTap(e.target.closest('[data-menu]'), t('confirm.end'))) { closeModal('menu'); act('lobby'); } },
     };
@@ -1382,7 +1405,9 @@ export function createShell(cfg) {
     setRound: text => { $('#g-round').textContent = text; },
     get session() { return app.session; },
     get state() { return app.state; },
-    get skew() { return app.skew; },
+    // while paused every clock on the page stands still at the moment of the pause
+    get skew() { const p = app.state?.paused; return p ? p.at - Date.now() : app.skew; },
+    get paused() { return Boolean(app.state?.paused); },
     enterRoom, leaveToHome, showScreen,
   };
 }

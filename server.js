@@ -188,6 +188,7 @@ class Room {
     this.hostId = null;
     this.settings = { ...this.kind.defaults };
     this.game = null;
+    this.paused = null;        // { by, at } while the host has the game on hold
     this.chat = [];
     this.timers = [];
     this.plans = new Map();
@@ -394,6 +395,7 @@ class Room {
       inviteKey: host ? this.key : null,
       requests: host ? [...this.requests.values()].filter(r => !r.decision).map(r => ({ id: r.id, name: r.name })) : [],
       game: this.game ? this.game.view(memberId) : null,
+      paused: this.paused,
       serverTime: Date.now(),
     };
   }
@@ -441,7 +443,9 @@ class Room {
     };
     const g = this.game;
 
-    if (g && this.anyoneConnected) this.kind.schedule(this, { plan, at });
+    // on hold: no bot moves, no autopilot, no turn timers (they are shifted on resume)
+    if (g && this.anyoneConnected && !this.paused) this.kind.schedule(this, { plan, at });
+    else if (this.paused) for (const [k, v] of this.plans) used.set(k, v);
 
     // hand the crown over if the host has been gone a while
     const host = this.members.get(this.hostId);
@@ -458,6 +462,16 @@ class Room {
       }
     }
     this.plans = used;
+  }
+
+  // Off hold: every clock in the game moves on by the time it was stopped, so a turn timer
+  // picks up where it was and nobody's turn ran out during the break.
+  resume() {
+    if (!this.paused) return;
+    const ms = Date.now() - this.paused.at;
+    this.paused = null;
+    if (this.game && this.kind.shiftClock) this.kind.shiftClock(this.game, ms);
+    for (const [k, v] of this.plans) if (typeof v === 'number' && v > 1e12) this.plans.set(k, v + ms);
   }
 
   handleAction(m, body) {
@@ -552,6 +566,7 @@ class Room {
         if (ids.length < this.kind.minPlayers) throw new GameError('needTwoBot');
         if (ids.length > this.kind.maxPlayers) throw new GameError('tooManyPlayers', { max: this.kind.maxPlayers });
         for (const x of this.members.values()) x.waiting = false;
+        this.paused = null;
         this.game = this.kind.create(ids, this.settings);
         this.plans.clear();
         const { code, params } = this.kind.startMessage(this.settings);
@@ -568,8 +583,24 @@ class Room {
         game.nextRound();
         break;
       }
+      case 'pause': {
+        needHost();
+        const game = needGame();
+        const on = body.on === true;
+        if (on === Boolean(this.paused)) break;
+        if (on) {
+          if (game.phase === 'gameOver') throw new GameError('gameOver');
+          this.paused = { by: m.id, at: Date.now() };
+          this.system('paused', { name: m.name });
+        } else {
+          this.resume();
+          this.system('resumed', { name: m.name });
+        }
+        break;
+      }
       case 'lobby':
         needHost();
+        this.resume();
         this.game = null;
         for (const x of this.members.values()) x.waiting = false;
         this.system('lobby');
@@ -616,6 +647,7 @@ class Room {
         break;
       default: {
         // everything else is a move in the game; making one yourself means you're back
+        if (this.paused) throw new GameError('paused');
         const changed = Boolean(this.kind.action(this, m, body));
         const was = m.autoplay;
         m.autoplay = false;

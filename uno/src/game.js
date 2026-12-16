@@ -13,7 +13,15 @@ const DARK_ACTIONS = ['draw5', 'reverse', 'skipAll', 'flip'];
 // how many cards each draw card deals ('color' = until the chosen color turns up)
 const DRAWS = { draw1: 1, draw2: 2, wild2: 2, wild4: 4, draw5: 5, wildColor: 'color' };
 const WILD_DRAWS = new Set(['wild4', 'wild2', 'wildColor']);
-const POINTS = { draw1: 10, draw2: 20, reverse: 20, skip: 20, flip: 20, draw5: 20, skipAll: 30, wild4: 50, wild2: 50, wildColor: 60 };
+// Blank cards (classic deck only): a wild whose effect the host picks in the lobby, or
+// 'choice' to let whoever plays it pick one. Stored in the settings as an index.
+// swapWith and rotateHands are the old 7-0 rule's seven and zero.
+const BLANK_RULES = ['choice', 'draw20', 'allDraw4', 'swapWith', 'rotateHands', 'shuffleHands', 'again'];
+const BLANK_EFFECTS = BLANK_RULES.slice(1);
+const BLANK_COUNT = 4;     // blank cards shuffled in when they are on
+// effects that hit a player the one who plays the card picks
+const BLANK_TARGETED = new Set(['draw20', 'swapWith']);
+const POINTS = { blank: 50, draw1: 10, draw2: 20, reverse: 20, skip: 20, flip: 20, draw5: 20, skipAll: 30, wild4: 50, wild2: 50, wildColor: 60 };
 
 const DEFAULT_SETTINGS = Object.freeze({
   startCards: 7,
@@ -21,7 +29,6 @@ const DEFAULT_SETTINGS = Object.freeze({
   stacking: false,         // +2 / +4 can be stacked onto a pending draw
   drawUntilPlayable: false,
   forcePlay: false,        // a playable drawn card must be played
-  sevenZero: false,        // 7 swaps hands with a chosen player, 0 rotates every hand
   jumpIn: false,           // an identical card may be played out of turn
   multiPlay: true,         // cards of the same number/symbol may be played together, any colors
   lastStanding: true,      // the round goes on until only one player still holds cards
@@ -32,6 +39,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   flip: false,             // UNO Flip: light and dark sides, Flip cards turn everything over
   challengeColor: false,   // UNO Flip: a Wild Draw Color may be challenged too
   bonuses: true,           // bonus points: catching, combos, going out on an action card, win streaks
+  blank: false,            // blank wild cards in the classic deck, doing what blankRule says
+  blankRule: 1,            // what they do: an index into BLANK_RULES
 });
 
 const LIMITS = {
@@ -39,6 +48,7 @@ const LIMITS = {
   targetScore: [0, 5000],
   unoPenalty: [1, 6],
   turnTimer: [0, 300],
+  blankRule: [0, BLANK_RULES.length - 1],
 };
 
 // Round points don't grow with the size of the table, so a game to 500 lasts about as
@@ -74,7 +84,7 @@ function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
   return out;
 }
 
-function buildDeck() {
+function buildDeck(blanks = 0) {
   const deck = [];
   let id = 0;
   const add = (color, value) => deck.push({ id: id++, color, value });
@@ -84,6 +94,7 @@ function buildDeck() {
     for (const a of ACTIONS) { add(color, a); add(color, a); }
   }
   for (let i = 0; i < 4; i++) { add('wild', 'wild'); add('wild', 'wild4'); }
+  for (let i = 0; i < blanks; i++) add('wild', 'blank');
   return deck;
 }
 
@@ -116,7 +127,7 @@ function cardPoints(card, flip = false) {
 }
 
 // What everyone may see of a card: the face in play, never the other side.
-const face = c => (c ? { id: c.id, color: c.color, value: c.value } : c);
+const face = c => (c ? { id: c.id, color: c.color, value: c.value, ...(c.effect && { effect: c.effect }) } : c);
 const isDraw = v => v in DRAWS;
 
 class UnoGame {
@@ -185,6 +196,7 @@ class UnoGame {
       if (this.discard.length <= 1) return null;
       const top = this.discard.pop();
       this.drawPile = shuffle(this.discard, this.rng);
+      for (const c of this.drawPile) delete c.effect;
       this.discard = [top];
       this.emit('reshuffle');
     }
@@ -244,7 +256,7 @@ class UnoGame {
     this.emit('flip', { side: this.side, card: face(this.top), color: this.color });
   }
 
-  // After hands move around wholesale (7-0 rule) nobody gets punished for the surprise.
+  // After hands move around wholesale (a blank card) nobody gets punished for the surprise.
   settleUno(pid) {
     const len = this.hands[pid].length;
     this.vulnerable.delete(pid);
@@ -272,7 +284,7 @@ class UnoGame {
     const n = this.players.length;
     this.round++;
     this.side = 'light';
-    this.drawPile = shuffle(this.settings.flip ? buildFlipDeck(this.rng) : buildDeck(), this.rng);
+    this.drawPile = shuffle(this.settings.flip ? buildFlipDeck(this.rng) : buildDeck(this.settings.blank ? BLANK_COUNT : 0), this.rng);
     this.discard = [];
     this.hands = {};
     for (const id of this.players) this.hands[id] = [];
@@ -493,7 +505,16 @@ class UnoGame {
       const next = this.side === 'dark' ? COLORS : DARK_COLORS;
       if (!next.includes(opts.flipColor)) throw new GameError('pickColor', { colors: next, flip: true });
     }
-    const swap = this.settings.sevenZero && card.value === '7' && hand.length > cards.length;
+    let blank = null;
+    if (card.value === 'blank') {
+      blank = BLANK_RULES[this.settings.blankRule] ?? 'draw20';
+      if (blank === 'choice') {
+        if (!BLANK_EFFECTS.includes(opts.blank)) throw new GameError('pickBlank');
+        blank = opts.blank;
+      }
+    }
+    // +20 always needs a victim; a swap only while there is a hand left to give
+    const swap = BLANK_TARGETED.has(blank) && (blank === 'draw20' || hand.length > cards.length);
     if (swap && (opts.target === pid || !this.hands[opts.target] || this.isOut(opts.target))) {
       throw new GameError('pickTarget');
     }
@@ -511,6 +532,7 @@ class UnoGame {
     this.challenge = null;
     for (const c of cards) {
       hand.splice(hand.indexOf(c), 1);
+      if (blank) c.effect = blank;   // the pile shows what this blank card did
       this.discard.push(c);
       this.emit('play', { player: pid, card: face(c), color: c.color === 'wild' ? chosen : c.color });
     }
@@ -557,6 +579,9 @@ class UnoGame {
       case 'wildColor':
         this.applyDraw({ count: 1, type: 'wildColor', color: chosen }, { out, offender: pid, guilty });
         break;
+      case 'blank':
+        this.playBlank(pid, blank, n, { out, leaving, target: swap ? opts.target : null });
+        break;
       case 'skipAll':
         // everyone else is skipped: the same player goes again
         for (const id of this.active) if (id !== pid) this.emit('skip', { player: id });
@@ -567,20 +592,58 @@ class UnoGame {
         if (flips) this.flipAll(opts.flipColor);
         this.advance(1);
         break;
-      case '7':
-        if (swap) this.swapHands(pid, opts.target);
-        this.advance(1);
-        break;
-      case '0':
-        if (this.settings.sevenZero && !out) this.rotateHands();
-        this.advance(1);
-        break;
       default:
         this.advance(1);
     }
 
     if (leaving) this.finish(pid);
     else if (out) this.endRound(pid);
+  }
+
+  // A blank card's effect (n blanks played together multiply the draws)
+  playBlank(pid, effect, n, { out, leaving, target }) {
+    this.emit('blank', { player: pid, effect, ...(target && { target }) });
+    const others = this.active.filter(id => id !== pid);
+    switch (effect) {
+      case 'draw20': {
+        // the victim is picked; if they play next, they lose that turn too
+        this.give(target, 20 * n, 'blank');
+        if (target === this.players[this.nextIndex(1)]) {
+          this.emit('skip', { player: target });
+          this.advance(2);
+          return;
+        }
+        break;
+      }
+      case 'allDraw4':
+        for (const id of others) this.give(id, 4 * n, 'blank');
+        break;
+      case 'shuffleHands': {
+        if (out) break;
+        // every hand goes in one pile and is dealt back out, starting with the next player
+        const seats = this.active;
+        const pile = shuffle(seats.flatMap(id => this.hands[id]), this.rng);
+        for (const id of seats) this.hands[id] = [];
+        const from = seats.indexOf(this.players[this.nextIndex(1)]);
+        pile.forEach((c, i) => this.hands[seats[(from + i) % seats.length]].push(c));
+        for (const id of seats) this.settleUno(id);
+        this.emit('shuffleHands', {});
+        break;
+      }
+      case 'swapWith':
+        if (target) this.swapHands(pid, target);
+        break;
+      case 'rotateHands':
+        if (!out) this.rotateHands();
+        break;
+      case 'again':
+        for (const id of others) this.emit('skip', { player: id });
+        if (leaving) this.advance(1);
+        else this.touchTurn();
+        return;
+      default: break;
+    }
+    this.advance(1);
   }
 
   skipNext(count) {
@@ -777,5 +840,5 @@ class UnoGame {
 }
 
 module.exports = {
-  UnoGame, GameError, COLORS, DARK_COLORS, DEFAULT_SETTINGS, sanitizeSettings, buildDeck, buildFlipDeck, shuffle, cardPoints,
+  UnoGame, GameError, BLANK_RULES, BLANK_EFFECTS, BLANK_COUNT, COLORS, DARK_COLORS, DEFAULT_SETTINGS, sanitizeSettings, buildDeck, buildFlipDeck, shuffle, cardPoints,
 };

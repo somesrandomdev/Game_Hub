@@ -47,6 +47,12 @@ module.exports = {
   defaults: DEFAULT_SETTINGS,
   sanitizeSettings,
   create: (ids, settings) => new MonopolyGame(ids, settings),
+  shiftClock(g, ms) {
+    if (g.turnStartedAt) g.turnStartedAt += ms;
+    if (g.endsAt) g.endsAt += ms;
+    if (g.auction?.endsAt) g.auction.endsAt += ms;
+    if (g.trade?.at) g.trade.at += ms;
+  },
   startMessage: settings => ({ code: 'monoOn', params: { minutes: settings.timeLimit } }),
 
   action(room, m, body) {

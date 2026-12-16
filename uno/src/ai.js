@@ -2,7 +2,7 @@
 
 // Heuristic bot. Also used as "autopilot" for players who time out or drop off.
 
-const { COLORS, DARK_COLORS } = require('./game');
+const { COLORS, DARK_COLORS, BLANK_RULES } = require('./game');
 
 function bestColor(hand, excludeId, rng, colors = COLORS) {
   const weight = Object.fromEntries(colors.map(c => [c, 0]));
@@ -49,6 +49,7 @@ function chooseMove(game, pid, rng = Math.random) {
       if (playable.length === 1) s += 30;
       if (c.value === 'wild4' || c.value === 'wild2') s += attack ? 40 : -4;
       if (c.value === 'wildColor') s += attack ? 45 : 0;
+      if (c.value === 'blank') s += attack ? 50 : 6;
     } else {
       s += sameColor(c.color) * 3;
       if (game.settings.multiPlay) s += (hand.filter(x => x.value === c.value).length - 1) * 4;
@@ -58,13 +59,6 @@ function chooseMove(game, pid, rng = Math.random) {
       if (c.value === 'skipAll') s += 6; // a free extra turn
       if (c.value === 'flip') s += attack ? 8 : 0; // shake things up when someone's close
       if (!isNaN(Number(c.value))) s += Number(c.value) * 0.4; // shed points
-    }
-    if (game.settings.sevenZero && c.value === '7' && hand.length > 1) {
-      s += game.hands[fewest].length < hand.length - 1 ? 18 : -10;
-    }
-    if (game.settings.sevenZero && c.value === '0') {
-      const prev = game.players[game.nextIndex(-1)];
-      s += (hand.length - 1 - game.hands[prev].length) * 2;
     }
     if (s > bestScore) { bestScore = s; best = c; }
   }
@@ -77,7 +71,16 @@ function chooseMove(game, pid, rng = Math.random) {
   if (best.color === 'wild') move.color = bestColor(rest, null, rng, game.colors);
   // in case the Flip turns up a wild: pick from what the hand will look like afterwards
   if (best.value === 'flip') move.flipColor = bestColor(rest.map(c => ({ id: c.id, ...c.back })), null, rng, game.side === 'dark' ? COLORS : DARK_COLORS);
-  if (game.settings.sevenZero && best.value === '7' && hand.length > ids.length) move.target = fewest;
+  if (best.value === 'blank') {
+    let effect = BLANK_RULES[game.settings.blankRule];
+    if (effect === 'choice') {
+      // a much smaller hand across the table is worth taking; otherwise hit the next player hard
+      effect = game.hands[fewest].length + 2 < rest.length ? 'swapWith' : 'draw20';
+      move.blank = effect;
+    }
+    // swap with, or bury, whoever is closest to going out
+    if (effect === 'draw20' || (effect === 'swapWith' && rest.length)) move.target = fewest;
+  }
   return move;
 }
 

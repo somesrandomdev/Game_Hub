@@ -2,7 +2,7 @@
 // who may join, the connection) is the shared shell's; this file draws the board and turns
 // what the server says into cards, seats and play.
 
-import { createCard, createBack, cardName, sortHand, tiltFor, setSide, COLOR_HEX } from './cards.js';
+import { createCard, createBack, cardName, sortHand, tiltFor, setSide, setBlankRule, blankGlyph, COLOR_HEX } from './cards.js';
 import { sfx } from '/shared/sound.js';
 import { bubble, vibrate } from '/shared/fx.js';
 import * as vfx from '/shared/vfx.js';
@@ -16,6 +16,8 @@ import { createShell } from '/shared/shell.js';
 // ================================================================
 
 const cardsOpt = n => [n, () => t('opt.cards', { n })];
+// the order of the server's BLANK_RULES: the setting is an index into it
+const BLANK_RULES = ['choice', 'draw20', 'allDraw4', 'swapWith', 'rotateHands', 'shuffleHands', 'again'];
 const SETTINGS_UI = [
   { key: 'flip', hint: true, type: 'bool' },
   { key: 'startCards', type: 'select', options: [cardsOpt(5), cardsOpt(7), cardsOpt(10), cardsOpt(15)] },
@@ -31,8 +33,9 @@ const SETTINGS_UI = [
   { key: 'challengeColor', hint: true, type: 'bool' },
   { key: 'drawUntilPlayable', hint: true, type: 'bool' },
   { key: 'forcePlay', hint: true, type: 'bool' },
-  { key: 'sevenZero', hint: true, type: 'bool' },
   { key: 'jumpIn', hint: true, type: 'bool' },
+  { key: 'blank', hint: true, type: 'bool' },
+  { key: 'blankRule', hint: true, type: 'select', options: BLANK_RULES.map((r, i) => [i, () => t(`blank.${r}`)]) },
 ];
 const SORT_MODES = ['color', 'value', 'none'];
 const BONUS_ICON = { catch: 'warning', combo: 'sparkles', finish: 'trophy', streak: 'bolt' };
@@ -219,6 +222,7 @@ function renderGame(s, game, boot) {
   document.body.dataset.color = game.phase === 'play' ? game.color : 'none';
   document.body.dataset.side = game.settings.flip && game.phase === 'play' ? game.side : '';
   setSide(game.side);
+  setBlankRule(BLANK_RULES[game.settings.blankRule]);
   const target = game.settings.targetScore;
   sh.setRound(target ? t('game.roundTarget', { n: game.round, target }) : t('game.roundSingle', { n: game.round }));
 
@@ -877,7 +881,8 @@ function animateEvent(ev, g, handRects, ctx) {
       break;
     case 'swap': {
       sfx.swap();
-      sh.toast(t('toast.swap', { a: sh.nameOf(ev.player), b: sh.nameOf(ev.target) }), 'info', 3000);
+      const key = mine ? 'toast.swapMe' : ev.target === me() ? 'toast.swapHitMe' : 'toast.swap';
+      sh.toast(t(key, { a: sh.nameOf(ev.player), b: sh.nameOf(ev.target) }), 'info', 3000);
       if (centerOf(avatar(ev.player)) && centerOf(avatar(ev.target))) {
         vfx.flyArc(createBack(), rectAround(avatar(ev.player), 30), rectAround(avatar(ev.target), 30), { duration: 600, lift: 0.2 });
         vfx.flyArc(createBack(), rectAround(avatar(ev.target), 30), rectAround(avatar(ev.player), 30), { duration: 600, lift: -0.2 });
@@ -909,6 +914,22 @@ function animateEvent(ev, g, handRects, ctx) {
     case 'rotate':
       sfx.swap();
       sh.toast(t('toast.rotate'), 'info', 3000);
+      break;
+    case 'blank':
+      // a swap or a turn of every hand says so itself, right after
+      if (ev.effect === 'swapWith' || ev.effect === 'rotateHands') break;
+      setTimeout(() => {
+        sfx.shimmer();
+        // said to me when I play it or am hit by it, about the others otherwise
+        const key = mine ? 'toast.blankMe' : ev.target === me() ? 'toast.blankHitMe' : 'toast.blank';
+        const text = t(ev.target ? `${key}.${ev.effect}` : mine ? key : 'toast.blank',
+          { name: sh.nameOf(ev.player), target: sh.nameOf(ev.target), effect: t(`blank.${ev.effect}`) });
+        sh.toast(text, ev.target === me() ? 'error' : 'info', 3200);
+        vibrate([30, 20, 30]);
+      }, ctx.playIdx ? 420 : 0);
+      break;
+    case 'shuffleHands':
+      sfx.swap();
       break;
     case 'jumpIn':
       bubble(avatar(ev.player), t('ev.jumpIn'), 'good');
@@ -957,7 +978,8 @@ function describe(ev) {
   const p = { who: esc(sh.nameOf(actor)), me: actor === me() };
   switch (ev.type) {
     case 'play':
-      return t('log.play', { ...p, card: esc(cardName(ev.card)), color: ev.card.color === 'wild' ? colorName(ev.color) : '' });
+      // a blank card says what it did right in its line
+      return t('log.play', { ...p, card: esc(cardName(ev.card) + (ev.card.effect ? ` (${t(`blank.${ev.card.effect}`)})` : '')), color: ev.card.color === 'wild' ? colorName(ev.color) : '' });
     case 'draw':
       return t('log.draw', { ...p, n: ev.count, reason: ev.reason === 'draw' ? '' : t(`log.reason.${ev.reason}`) });
     case 'pass': return t('log.pass', p);
@@ -965,11 +987,13 @@ function describe(ev) {
     case 'reverse': return t('log.reverse');
     case 'uno': return t('log.uno', p);
     case 'caught':
-      return t('log.caught', { by: esc(sh.nameOf(ev.by)), who: esc(sh.nameOf(ev.player)) });
+      return t('log.caught', { by: esc(sh.nameOf(ev.by)), who: esc(sh.nameOf(ev.player)), byMe: ev.by === me(), whoMe: ev.player === me() });
     case 'challenge':
       return t('log.challenge', { ...p, target: esc(sh.nameOf(ev.target)), ok: ev.success });
-    case 'swap': return t('log.swap', { ...p, target: esc(sh.nameOf(ev.target)) });
+    case 'swap': return t('log.swap', { ...p, target: esc(sh.nameOf(ev.target)), targetMe: ev.target === me() });
     case 'rotate': return t('log.rotate');
+    case 'blank': return ev.target ? t('log.blank', { ...p, target: esc(sh.nameOf(ev.target)), targetMe: ev.target === me() }) : null;
+    case 'shuffleHands': return t('log.shuffleHands');
     case 'bonus': return t('log.bonus', { ...p, label: t(`bonus.${ev.kind}`), pts: ev.points });
     case 'flip': return t('log.flip', { dark: ev.side === 'dark', color: colorName(ev.color) });
     case 'jumpIn': return t('log.jumpIn', p);
@@ -1283,15 +1307,22 @@ async function playCards(ids, extra = {}) {
   const first = g?.hand?.find(c => c.id === ids[0]);
   if (!first || G.busy) return false;
   const opts = { cardIds: ids, uno: Boolean(extra.uno || G.unoArmed) };
+  // a blank card: what it does, then on whom, then (like any wild) its color
+  let effect = first.value === 'blank' ? BLANK_RULES[g.settings.blankRule] : null;
+  if (effect === 'choice') {
+    effect = await pickBlank();
+    if (!effect) return false;
+    opts.blank = effect;
+  }
+  if (effect === 'draw20' || (effect === 'swapWith' && g.hand.length > ids.length)) {
+    const target = await pickTarget(effect === 'draw20' ? 'modal.draw20Who' : 'modal.swapWith');
+    if (!target) return false;
+    opts.target = target;
+  }
   if (first.color === 'wild') {
     const color = await pickColor(g.hand, ids, g.colors);
     if (!color) return false;
     opts.color = color;
-  }
-  if (g.settings.sevenZero && first.value === '7' && g.hand.length > ids.length) {
-    const target = await pickTarget();
-    if (!target) return false;
-    opts.target = target;
   }
   clearSel();
   G.busy = true;
@@ -1321,8 +1352,17 @@ function pickColor(hand, played, colors, flip = false) {
   return openPicker('color');
 }
 
-function pickTarget() {
+// One tile per effect: its mark, its name, what it does
+const fxTile = fx => `<span class="fx-ico fx-${fx}" aria-hidden="true">${blankGlyph(fx)}</span><span class="fx-txt"><b>${esc(t(`blank.${fx}`))}</b><small>${esc(t(`blank.${fx}.desc`))}</small></span>`;
+
+function pickBlank() {
+  $('#fx-grid').innerHTML = BLANK_RULES.slice(1).map(fx => `<button class="fx-tile" type="button" data-fx="${fx}">${fxTile(fx)}</button>`).join('');
+  return openPicker('blank');
+}
+
+function pickTarget(title = 'modal.swapWith') {
   const g = sh.state.game;
+  $('#target-title').textContent = t(title);
   $('#target-list').innerHTML = g.players.filter(p => p.id !== me() && !p.place).map(p => {
     const m = sh.member(p.id);
     return `<button class="btn" type="button" data-target="${p.id}">${avatarHtml(m)}<span class="nm">${esc(m?.name ?? '?')}</span><span class="cnt">${esc(t('cards.count', { n: p.count }))}</span></button>`;
@@ -1344,7 +1384,7 @@ function openPicker(name) {
 }
 
 function onModalClose(name) {
-  if ((name === 'color' || name === 'target') && G.pickResolve) {
+  if ((name === 'color' || name === 'target' || name === 'blank') && G.pickResolve) {
     const resolve = G.pickResolve;
     G.pickResolve = null;
     resolve(null);
@@ -1468,8 +1508,8 @@ function showScoreboard() {
 
 function rulesSummary(st) {
   const on = SETTINGS_UI
-    .filter(s => s.type === 'bool' && st[s.key] && !(s.key === 'challenge' && st.stacking))
-    .map(s => t(`set.${s.key}`));
+    .filter(s => s.type === 'bool' && st[s.key] && !(s.key === 'challenge' && st.stacking) && !(s.key === 'blank' && st.flip))
+    .map(s => (s.key === 'blank' ? `${cardName({ color: 'wild', value: 'blank' })} (${t(`blank.${BLANK_RULES[st.blankRule]}`)})` : t(`set.${s.key}`)));
   const text = t('sb.rules', { list: on.length ? on.join(', ') : t('sb.classic'), n: st.unoPenalty })
     + (st.turnTimer ? t('sb.timer', { n: st.turnTimer }) : '');
   return `<p class="rules-summary">${esc(text)}</p>`;
@@ -1574,6 +1614,32 @@ function onSettingsFilled(settings) {
   // challenge and stacking contradict each other; the draw-color challenge is Flip only
   form.elements.challenge.closest('.setting').classList.toggle('off', Boolean(settings.stacking));
   form.elements.challengeColor.closest('.setting').classList.toggle('hidden', !settings.flip);
+  // blank cards are in the classic deck only
+  const blankRow = form.elements.blank.closest('.setting');
+  blankRow.classList.add('blank-row');
+  blankRow.classList.toggle('hidden', Boolean(settings.flip));
+  const ruleRow = form.elements.blankRule.closest('.setting');
+  ruleRow.classList.add('blank-row', 'blank-rule');
+  const showRule = !settings.flip && settings.blank;
+  ruleRow.classList.toggle('hidden', !showRule);
+  // under the rule: the card itself, and what it does
+  let preview = $('#blank-preview');
+  if (!preview) {
+    preview = document.createElement('div');
+    preview.id = 'blank-preview';
+    preview.className = 'blank-preview';
+    ruleRow.after(preview);
+  }
+  preview.classList.toggle('hidden', !showRule);
+  if (!showRule) return;
+  const fx = BLANK_RULES[settings.blankRule] || 'choice';
+  const sig = `${fx}|${document.documentElement.lang}`;
+  if (preview.dataset.sig === sig) return;
+  preview.dataset.sig = sig;
+  setBlankRule(fx);
+  const cardEl = createCard({ id: -1, color: 'wild', value: 'blank' });
+  preview.innerHTML = `<span class="fx-txt"><b>${esc(t(`blank.${fx}`))}</b><small>${esc(t(`blank.${fx}.desc`))}</small></span>`;
+  preview.prepend(cardEl);
 }
 
 // ================================================================
@@ -1639,6 +1705,10 @@ function wire() {
   $('#modal-color').addEventListener('click', e => {
     const b = e.target.closest('[data-color]');
     if (b && G.pickResolve) G.pickResolve(b.dataset.color);
+  });
+  $('#modal-blank').addEventListener('click', e => {
+    const b = e.target.closest('[data-fx]');
+    if (b && G.pickResolve) G.pickResolve(b.dataset.fx);
   });
   $('#modal-target').addEventListener('click', e => {
     const b = e.target.closest('[data-target]');

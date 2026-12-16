@@ -13,6 +13,7 @@ const UNO_ERRORS = {
   noMatch: 'That card does not match',
   pickColor: 'Pick a color for the wild card',
   pickTarget: 'Pick a player to swap hands with',
+  pickBlank: 'Pick what the blank card does',
   playOrPass: 'Play the card you drew or pass',
   drawFirst: 'Draw a card first',
   forcedPlay: 'Forced play is on: you must play the card you drew',
