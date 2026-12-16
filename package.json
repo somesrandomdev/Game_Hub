@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/server.test.js uno/test/game.test.js uno/test/i18n.test.js monopoly/test/game.test.js monopoly/test/i18n.test.js ludo/test/game.test.js ludo/test/i18n.test.js"
+    "test": "node --test test/server.test.js test/i18n.test.js test/hub-i18n.test.js uno/test/game.test.js uno/test/i18n.test.js monopoly/test/game.test.js monopoly/test/i18n.test.js ludo/test/game.test.js ludo/test/i18n.test.js"
   },
   "engines": {
     "node": ">=18"

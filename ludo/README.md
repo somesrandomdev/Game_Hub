@@ -19,10 +19,18 @@ A Ludo **tournament** for 2–16 players on the same Wi-Fi or hotspot, one of th
 
 ## Made to be easy to follow
 
-- Your corner is always drawn **bottom left**, with your name on it; the yard of whoever is playing glows.
-- The pieces you can move glow and bounce; the die says ROLL when it's your turn.
-- A card next to the board says what's happening, what to do, and the last few moves.
-- A 30-second intro the first time, full rules behind **?**. Watch any other table from the side panel.
+- Your corner is always drawn **bottom left**, with your name on it; the yard of whoever is playing is ringed.
+- The pieces you can move stand on a **yellow pad**; an opponent's piece you can catch, on a **red** one.
+- Pieces **walk**: one hop per square, the pawn lifting off while its shadow stays on the ground and shrinks. Out of the yard, back to it and home, a piece flies. The **Effects** switch in the ☰ menu turns all of it off (calm mode: the same journey in a straight line); it follows the system "reduce motion" setting until you flip it.
+- **Under the board, where the thumb is**: the die (it says ROLL on your turn), whose turn it is, what to do, and a line saying how. On a phone the button sits under the words, so a hint is never cut short.
+- **Play for me** hands your turns to the computer until you tap **I'm back** or move yourself. It also plays for anyone who leaves: reload or reopen the page to take your seat back.
+- "Ludo in 30 seconds" the first time, full rules behind **How to play** in the ☰ menu. With several tables there's a tab each in the side panel: tap one to watch it.
+- Standings with everyone's score after each table, and a results sheet between rounds.
+- **Bots** to fill seats or practice solo.
+- **Who can join** is the host's choice, as everywhere on Game Night: anyone, with a 4-digit code, or ask first. See the [main README](../README.md).
+- Chat, game log, sounds generated in code
+- **English & French** 🌐: each player picks their own language (French browsers get it automatically)
+- Works on phones. A screen too short for the board, the die and the standings together scrolls to the standings; the board and the die stay within reach
 
 Settings: target score, pieces per player (2–4; fewer = shorter rounds), quick rounds, turn timer, next round by itself.
 

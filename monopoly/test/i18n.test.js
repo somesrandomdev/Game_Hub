@@ -1,68 +1,49 @@
 'use strict';
 
+// Monopoly's own words (public/js/i18n.js) on top of the platform's.
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const { pathToFileURL } = require('url');
-const { ERRORS, SYSTEM } = require('../src/messages');
 const board = require('../public/board.json');
+const { load, gameTests } = require('../../test/i18n.helper');
 
-const PUBLIC = path.join(__dirname, '..', 'public');
-const url = pathToFileURL(path.join(PUBLIC, 'js', 'i18n.js')).href;
-
-async function load() {
-  globalThis.navigator ??= { language: 'en-US' };
-  return import(url);
-}
-
-test('English and French have the same keys', async () => {
-  const { DICTS } = await load();
-  const en = Object.keys(DICTS.en);
-  const fr = new Set(Object.keys(DICTS.fr));
-  assert.deepEqual(en.filter(k => !fr.has(k)), []);
-  assert.deepEqual([...fr].filter(k => !(k in DICTS.en) && !k.startsWith('err.')), []);
+const loaded = gameTests('monopoly', {
+  families: {
+    'sq.': board.squares.map((_, i) => i),
+    'chance.': board.chance.map((_, i) => i),
+    'chest.': board.chest.map((_, i) => i),
+    'explain.buy.': ['street', 'rail', 'util'],
+    'opt.': ['noLimit', 'minutes', 'off', 'props', 'seconds'],
+  },
+  // someone leaving is said by the platform
+  silentEvents: ['leave'],
+  // a square's short name exists only where the full one doesn't fit
+  mayDiffer: k => /^sq\.\d+\.short$/.test(k),
 });
 
-test('every square and card has a name in both languages', async () => {
-  const { DICTS } = await load();
-  for (const d of [DICTS.en, DICTS.fr]) {
-    board.squares.forEach((_, i) => assert.ok(d[`sq.${i}`], `sq.${i}`));
-    board.chance.forEach((_, i) => assert.ok(d[`chance.${i}`], `chance.${i}`));
-    board.chest.forEach((_, i) => assert.ok(d[`chest.${i}`], `chest.${i}`));
-  }
-});
-
-test('every server error and system message is translated', async () => {
-  const { DICTS } = await load();
-  for (const code of Object.keys(ERRORS)) assert.ok(`err.${code}` in DICTS.fr, `fr is missing err.${code}`);
-  for (const code of Object.keys(SYSTEM)) {
-    assert.ok(`sys.${code}` in DICTS.en, `en is missing sys.${code}`);
-    assert.ok(`sys.${code}` in DICTS.fr, `fr is missing sys.${code}`);
-  }
-});
-
-test('every key used in the client exists', async () => {
-  const { DICTS } = await load();
-  const used = new Set();
-  const src = fs.readFileSync(path.join(PUBLIC, 'js', 'app.js'), 'utf8');
-  for (const m of src.matchAll(/\bt\('([^'`$]+)'/g)) used.add(m[1]);
-  for (const m of src.matchAll(/\? '([a-z]+\.[A-Za-z.]+)' : '([a-z]+\.[A-Za-z.]+)'/g)) { used.add(m[1]); used.add(m[2]); }
-  const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
-  for (const m of html.matchAll(/data-i18n(?:-html|-placeholder|-title|-aria)?="([^"]+)"/g)) used.add(m[1]);
-  // log lines exist for the events worth reading
-  for (const type of ['roll', 'buy', 'rent', 'card', 'jail', 'auctionWon', 'build', 'bankrupt', 'tradeDone', 'gameOver']) used.add(`ev.${type}`);
-  assert.deepEqual([...used].filter(k => !(k in DICTS.en)), []);
+test('every square has a short name for the board, with no break mark left in it', async () => {
+  await loaded;
+  const { sqName, sqShort, has } = await load('monopoly/public/js/i18n.js');
+  board.squares.forEach((sq, i) => {
+    assert.ok(sqShort(i), `sq.${i} has no short name`);
+    assert.ok(!sqShort(i).includes('·'), `sq.${i} keeps its break marks: ${sqShort(i)}`);
+    assert.ok(sqName(i).length > 0, `sq.${i} has no name`);
+  });
+  assert.equal(has('sq.0'), true);
+  assert.equal(has('sq.40'), false);
 });
 
 test('money and names follow the language', async () => {
-  const { money, sqName, setLang, getLang } = await load();
-  globalThis.document ??= { documentElement: {}, querySelectorAll: () => [] };
+  await loaded;
+  const { money, sqName, sqShort, setLang, getLang } = await load('monopoly/public/js/i18n.js');
   setLang('en');
+  assert.equal(getLang(), 'en');
   assert.equal(money(1500), '$1,500');
   assert.equal(sqName(39), 'Boardwalk');
+  assert.equal(sqName(1), 'Mediterranean Avenue');
   setLang('fr');
   assert.match(money(1500), /^1\s500 €$/);
   assert.equal(sqName(39), 'Rue de la Paix');
-  assert.equal(getLang(), 'fr');
+  assert.ok(sqShort(1).length <= sqName(1).length);
+  setLang('en');
 });

@@ -44,7 +44,10 @@ export function createVoice({ send, onChange, onSpeaking, notify }) {
     } catch { ctx = null; }
     if (stream) meter(myId, stream);
     meterTimer = setInterval(tick, 100);
-    report();
+    // the server only passes setup messages from players it knows are in the voice chat,
+    // so the first offer has to wait for that to be on record
+    await report();
+    if (!on) return;   // left again while the server was being told
     sync(members, myId);
     onChange();
   }
@@ -212,6 +215,7 @@ export function createVoice({ send, onChange, onSpeaking, notify }) {
     get on() { return on; },
     get muted() { return muted || (on && !stream); },
     get canTalk() { return Boolean(stream); },
+    get supported() { return supported(); },
     isSpeaking: id => Boolean(meters.get(id)?.on),
   };
 }

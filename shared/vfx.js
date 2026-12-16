@@ -1,20 +1,12 @@
 // Game-feel effects: one full-screen canvas for particles and shockwaves, plus DOM
 // effects (arc flights with a 3D flip, shouts, stamps, color waves, screen shake).
-// Shared by every game (styles in shared/base.css). Everything is skipped when motion is
-// reduced: that follows the system setting until the player flips the ✨ switch in a game's
-// menu (remembered per device, for all games: the key keeps its old UNO name).
+// Shared by every game (styles in shared/base.css). Everything is skipped when the player turned
+// effects off; on a device that asks for reduced motion (motion.gentle) only what moves the
+// whole view is: screen shake, flashes, long arcs. See motion in fx.js.
 
-const systemCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let stored = null;
-try { stored = localStorage.getItem('uno.fx'); } catch { /* storage blocked */ }
-export const motion = { reduced: stored ? stored === 'off' : systemCalm };
-document.documentElement.classList.toggle('calm', motion.reduced);
+import { motion } from './fx.js';
 
-export function setEffects(on) {
-  motion.reduced = !on;
-  document.documentElement.classList.toggle('calm', motion.reduced);
-  try { localStorage.setItem('uno.fx', on ? 'on' : 'off'); } catch { /* ignore */ }
-}
+export { motion };
 
 // Effects scale with perf.quality (0.35–1): it starts lower on modest devices and drops on
 // its own when frames start running late.
@@ -253,10 +245,32 @@ export function fireworks(duration = 3500) {
 
 // ---------------- flights ----------------
 
+// The plain journey: no curve, no turn, no trail, a short straight line.
+function glide(el, from, to, duration, delay, onLand, onDone) {
+  el.classList.add('flying');
+  Object.assign(el.style, {
+    position: 'fixed', left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px`,
+    margin: '0', zIndex: '900', pointerEvents: 'none', willChange: 'transform', visibility: 'hidden',
+  });
+  for (const c of [el, ...el.querySelectorAll('.card')]) c.style.setProperty('--cw', `${to.width}px`);
+  document.body.appendChild(el);
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+  const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  return new Promise(resolve => {
+    const done = () => { el.remove(); onLand?.(); onDone?.(); resolve(); };
+    el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration, delay, easing: 'ease-out', fill: 'backwards' })
+      .finished.then(done, done);
+    setTimeout(() => { el.style.visibility = ''; }, delay + 16);
+  });
+}
+
 // Fly `el` from rect `from` to rect `to` on a curved path. With flip, the card starts
 // face down and turns over mid-air. A glowing trail follows it; onLand fires on arrival.
 export function flyArc(el, from, to, { duration = 520, delay = 0, rotFrom = 0, rotTo = 0, lift = 0.28, flip = false, trail = null, onLand, onDone } = {}) {
-  if (!from || !to || motion.reduced) { onLand?.(); onDone?.(); return Promise.resolve(); }
+  if (!from || !to) { onLand?.(); onDone?.(); return Promise.resolve(); }
+  // Reduced motion: the card still gets from A to B, straight and quick, without the arc, the
+  // turn and the trail. Where it went is the point; the flight is the fun.
+  if (motion.reduced || motion.gentle) return glide(el, from, to, Math.min(duration, 240), Math.min(delay, 260), onLand, onDone);
   let node = el;
   if (flip) {
     node = document.createElement('div');
@@ -392,7 +406,7 @@ export function colorWave(rect, color) {
 }
 
 export function flash(color = '#ff3b30', opacity = 0.35) {
-  if (motion.reduced) return;
+  if (motion.reduced || motion.gentle) return;
   const el = document.createElement('div');
   el.className = 'screen-flash';
   el.style.background = `radial-gradient(ellipse at center, transparent 30%, ${color})`;
@@ -401,7 +415,7 @@ export function flash(color = '#ff3b30', opacity = 0.35) {
 }
 
 export function shake(el, power = 1) {
-  if (!el || motion.reduced) return;
+  if (!el || motion.reduced || motion.gentle) return;
   const p = 7 * power;
   const keys = Array.from({ length: 8 }, (_, i) => {
     const k = 1 - i / 8;

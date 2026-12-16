@@ -215,6 +215,7 @@ class MonopolyGame {
       return;
     }
     this.debts.push({ player: pid, amount, payees, reason });
+    this.touch();   // the turn clock starts when the bill arrives, not with the roll
     this.emit('debt', { player: pid, amount, reason });
   }
 
@@ -740,7 +741,8 @@ class MonopolyGame {
     if (this.trade) throw new GameError('tradeBusy');
     const to = offer.to;
     if (to === pid) throw new GameError('tradeSelf');
-    if (!this.p[to] || this.p[to].bankrupt) throw new GameError('noSuchPlayer');
+    // the list, not this.p: "__proto__" or "constructor" is found on any object
+    if (!this.players.includes(to) || this.p[to].bankrupt) throw new GameError('noSuchPlayer');
     const give = this.cleanSide(offer.give, pid);
     const take = this.cleanSide(offer.take, to);
     const empty = s => !s.cash && !s.props.length && !s.cards;

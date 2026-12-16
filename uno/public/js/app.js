@@ -1,32 +1,19 @@
+// UNO Night: the table. Everything around it (the home and lobby screens, the chat, the menu,
+// who may join, the connection) is the shared shell's; this file draws the board and turns
+// what the server says into cards, seats and play.
+
 import { createCard, createBack, cardName, sortHand, tiltFor, setSide, COLOR_HEX } from './cards.js';
-import { sfx, isMuted, setMuted } from './sound.js';
-import { toast, bubble, vibrate } from '/shared/fx.js';
+import { sfx } from '/shared/sound.js';
+import { bubble, vibrate } from '/shared/fx.js';
 import * as vfx from '/shared/vfx.js';
-import { t, has, getLang, setLang, applyStatic, onLangChange } from './i18n.js';
-import { qrSvg } from '/shared/qr.js';
-import { createVoice } from '/shared/voice.js';
+import { icon, svgIcon } from '/shared/icons.js';
+import { $, $$, esc, avatarHtml, cap, store, confirmTap } from '/shared/util.js';
+import { t } from './i18n.js';
+import { createShell } from '/shared/shell.js';
 
 // ================================================================
-// helpers
+// settings, icons, state
 // ================================================================
-
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const safeColor = c => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#888');
-const cap = str => str.charAt(0).toUpperCase() + str.slice(1);
-
-const store = {
-  get(key, fallback) {
-    try { const v = localStorage.getItem(`uno.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
-  },
-  set(key, value) {
-    try {
-      if (value == null) localStorage.removeItem(`uno.${key}`);
-      else localStorage.setItem(`uno.${key}`, JSON.stringify(value));
-    } catch { /* storage blocked */ }
-  },
-};
 
 const cardsOpt = n => [n, () => t('opt.cards', { n })];
 const SETTINGS_UI = [
@@ -48,584 +35,67 @@ const SETTINGS_UI = [
   { key: 'jumpIn', hint: true, type: 'bool' },
 ];
 const SORT_MODES = ['color', 'value', 'none'];
-const REACTIONS = ['😂', '😡', '😎', '🔥', '👏', '😭', '🤡', '💀', '🙏', '👀'];
+const BONUS_ICON = { catch: 'warning', combo: 'sparkles', finish: 'trophy', streak: 'bolt' };
 
-const app = {
-  session: null,
-  state: null,
-  es: null,
-  info: null,
-  booting: true,
-  lastSeq: 0,
+// Icons only UNO needs; the rest come from the shared set.
+const OWN_ICONS = {
+  bolt: svgIcon('<path d="M13 3.5L5.5 13.5H11l-1 7 7.5-10H12z"/>'),
+  eye: svgIcon('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>'),
+  cw: svgIcon('<path d="M20 12a8 8 0 1 1-2.7-6M20 3.5V8h-4.5"/>'),
+  ccw: svgIcon('<path d="M4 12a8 8 0 1 0 2.7-6M4 3.5V8h4.5"/>'),
+};
+const ic = name => OWN_ICONS[name] ?? icon(name);
+
+const savedSort = store.get('uno.sort');
+const G = {
+  room: null,          // the seat the table was drawn for
   gameId: null,
-  sortMode: store.get('sort', 'color'),
-  peek: false,           // UNO Flip: showing the other side of my own cards
+  lastSeq: 0,
+  logEvents: [],       // kept so the log can be redrawn when the language changes
+  sig: {},             // what each keyed renderer drew last
+  sortMode: SORT_MODES.includes(savedSort) ? savedSort : 'color',
+  drawAsk: 0,          // a timer: the Draw button is waiting for a second tap
+  peek: false,         // UNO Flip: showing the other side of my own cards
   wasMyTurn: false,
-  drawerOpen: false,
-  drawerTab: 'chat',
-  unread: 0,
-  resultsKey: null,
-  resultsTimer: 0,
   prevMyTurn: false,
   timerRaf: 0,
   lastTickSec: -1,
   busy: false,
-  connBannerTimer: 0,
-  pickResolve: null,
-  roomPollTimer: 0,
-  lastRooms: [],
-  skew: 0,
-  lobbySig: '',
+  resultsKey: null,
+  resultsTimer: 0,
+  resultsView: 'results',
   sel: null,           // multi-card selection: { value, ids }
   unoArmed: false,     // UNO pressed before playing: the next play carries the call
   unoLate: false,      // UNO pressed while a play was in flight: call it right after
   drop: null,          // cards dropped on the pile, waiting for the server: { ghost, rects }
   justDragged: false,
-  chatMsgs: [],   // kept so chat can be re-rendered when the language changes
-  logEvents: [],  // same for the game log
+  pickResolve: null,
+  seats: new Map(),     // id → token, wherever it sits
 };
 
-const me = () => app.state?.me;
-const member = id => app.state?.members.find(m => m.id === id);
-const isHost = () => Boolean(app.state && app.state.hostId === app.state.me);
-// "You" for the current player (unless you=false), else the player's name.
-const nameOf = (id, you = true) => (id === me() && you ? t('you') : member(id)?.name ?? t('someone'));
+let sh;   // the shared shell, once createShell() has run
+const me = () => sh.me();
 const colorName = c => t(`color.${c}`);
-
-// Server errors arrive as { error, code, params }; prefer our own translation.
-function errorMessage(err) {
-  if (err.code && has(`err.${err.code}`)) return t(`err.${err.code}`, err.params || {});
-  return err.message;
-}
-
-function avatarHtml(m) {
-  if (!m) return '<div class="avatar">?</div>';
-  const initial = esc([...m.name][0] || '?');
-  return `<div class="avatar" style="--av:${safeColor(m.color)}">${initial}${m.isBot ? '<i class="bot">🤖</i>' : ''}</div>`;
-}
-
-// ================================================================
-// network
-// ================================================================
-
-async function api(path, body) {
-  const res = await fetch(`/api/${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-  let data = {};
-  try { data = await res.json(); } catch { /* empty */ }
-  if (!res.ok) {
-    const err = new Error(data.error || t('err.requestFailed', { status: res.status }));
-    err.status = res.status;
-    err.code = data.code;
-    err.params = data.params;
-    throw err;
-  }
-  return data;
-}
-
-// quiet(err): return true to handle that error yourself (act then returns the error)
-async function act(action, extra = {}, { quiet } = {}) {
-  if (!app.session) return false;
-  try {
-    await api('action', { code: app.session.code, token: app.session.token, action, ...extra });
-    return true;
-  } catch (err) {
-    if (quiet?.(err)) return err;
-    sfx.error();
-    if (err instanceof TypeError) toast(t('err.connection'), 'error');
-    else toast(errorMessage(err), 'error');
-    if (err.status === 404) recheck();
-    return false;
-  }
-}
-
-// ---------------- voice chat ----------------
-
-const voice = createVoice({
-  send: (action, extra) => (app.session
-    ? api('action', { code: app.session.code, token: app.session.token, action, ...extra }).catch(() => {})
-    : Promise.resolve()),
-  onChange: renderVoice,
-  onSpeaking: (id, on) => { for (const el of speakerEls(id)) el.toggleAttribute('data-speaking', on); },
-  notify: key => toast(t(key), 'info', 4500),
-});
-
-function speakerEls(id) {
-  return [seatEl(id), $(`#lobby-players li[data-id="${id}"]`)].filter(Boolean);
-}
-
-function renderVoice() {
-  for (const b of $$('.voice-btn')) {
-    b.classList.toggle('on', voice.on);
-    b.title = t(voice.on ? 'voice.leave' : 'voice.join');
-  }
-  for (const b of $$('.mic-btn')) {
-    b.classList.toggle('hidden', !voice.on);
-    b.classList.toggle('muted', voice.muted);
-    b.textContent = voice.muted ? '🔇' : '🎙️';
-    b.title = t(voice.muted ? 'voice.unmute' : 'voice.mute');
-  }
-}
-
-const voiceTag = m => (m?.voice ? `<span class="voice-tag" title="${esc(t(m.voiceMuted ? 'voice.mutedTag' : 'voice.onTag'))}">${m.voiceMuted ? '🔇' : '🎙️'}</span>` : '');
-
-function saveSession(s) {
-  app.session = s;
-  try { sessionStorage.setItem('uno.session', JSON.stringify(s)); } catch { /* ignore */ }
-  store.set('last', { ...s, name: $('#name-input').value.trim() });
-}
-function loadTabSession() {
-  try { const v = sessionStorage.getItem('uno.session'); return v ? JSON.parse(v) : null; } catch { return null; }
-}
-function clearSession() {
-  app.session = null;
-  try { sessionStorage.removeItem('uno.session'); } catch { /* ignore */ }
-  store.set('last', null);
-}
-
-function enterRoom(session) {
-  saveSession(session);
-  app.booting = true;
-  app.lastSeq = 0;
-  app.gameId = null;
-  app.lobbySig = '';
-  history.replaceState(null, '', `?room=${session.code}`);
-  connect();
-}
-
-// Live updates come over an event stream. Some proxies (e.g. the Cloudflare tunnel used
-// for online play) hold streams back until they close, so if the stream stays silent
-// (the server always sends the chat history first) we switch to long polling.
-const STREAM_WATCHDOG_MS = 4000;
-let usePolling = false;
-
-function disconnect() {
-  clearTimeout(app.streamWatchdog);
-  if (app.es) { app.es.close(); app.es = null; }
-  app.pollGen = (app.pollGen || 0) + 1; // ends any running poll loop
-}
-
-function connect() {
-  disconnect();
-  if (usePolling) { pollLoop(app.pollGen); return; }
-  const { code, token } = app.session;
-  const es = new EventSource(`/api/stream?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`);
-  app.es = es;
-  let heard = false;
-  app.streamWatchdog = setTimeout(() => {
-    if (heard || app.es !== es) return;
-    usePolling = true;
-    connect();
-  }, STREAM_WATCHDOG_MS);
-  es.onopen = () => setConn(true);
-  es.onmessage = ev => {
-    heard = true;
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch { return; }
-    onMessage(msg);
-  };
-  es.onerror = () => {
-    setConn(false);
-    if (es.readyState === EventSource.CLOSED) {
-      es.close();
-      recheck();
-    }
-  };
-}
-
-async function pollLoop(gen) {
-  let cid = '';
-  while (app.pollGen === gen && app.session) {
-    const { code, token } = app.session;
-    try {
-      const res = await fetch(`/api/poll?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}&cid=${cid}`, { cache: 'no-store' });
-      if (app.pollGen !== gen) return;
-      if (res.status === 404) { recheck(); return; }
-      if (!res.ok) throw new Error(res.status);
-      const data = await res.json();
-      cid = data.cid;
-      setConn(true);
-      for (const msg of data.messages) {
-        if (app.pollGen !== gen) return;
-        onMessage(msg);
-      }
-    } catch {
-      if (app.pollGen !== gen) return;
-      setConn(false);
-      await new Promise(r => setTimeout(r, 1500));
-    }
-  }
-}
-
-let recheckTimer = 0;
-async function recheck() {
-  clearTimeout(recheckTimer);
-  if (!app.session) return;
-  try {
-    await api('check', app.session);
-    recheckTimer = setTimeout(() => app.session && connect(), 800);
-  } catch (err) {
-    if (err.status === 404) leaveToHome(t('toast.roomGone'));
-    else recheckTimer = setTimeout(recheck, 2500);
-  }
-}
-
-function setConn(ok) {
-  clearTimeout(app.connBannerTimer);
-  if (ok) { $('#conn-banner').classList.add('hidden'); return; }
-  app.connBannerTimer = setTimeout(() => {
-    if (app.session) $('#conn-banner').classList.remove('hidden');
-  }, 1500);
-}
-
-function leaveToHome(message) {
-  voice.leave(true);
-  clearTimeout(recheckTimer);
-  disconnect();
-  clearSession();
-  app.state = null;
-  app.resultsKey = null;
-  app.logEvents = [];
-  app.chatMsgs = [];
-  $('#log-list').innerHTML = '';
-  $('#chat-list').innerHTML = '';
-  closeAllModals();
-  setConn(true);
-  history.replaceState(null, '', location.pathname);
-  document.body.dataset.color = 'none';
-  document.body.dataset.side = '';
-  showScreen('home');
-  if (message) toast(message, 'info', 3500);
-}
-
-function onMessage(msg) {
-  switch (msg.type) {
-    case 'state': {
-      const prev = app.state;
-      app.state = msg.state;
-      app.skew = msg.state.serverTime - Date.now();
-      render(prev);
-      app.booting = false;
-      break;
-    }
-    case 'chat': addChat(msg.msg, true); break;
-    case 'chatHistory':
-      app.chatMsgs = [];
-      $('#chat-list').innerHTML = '';
-      for (const m of msg.messages) addChat(m, false);
-      break;
-    case 'react': showReaction(msg.from, msg.emoji); break;
-    case 'signal': voice.onSignal(msg.from, msg.data); break;
-    case 'kicked':
-      disconnect();
-      leaveToHome(has(`kick.${msg.reason}`) ? t(`kick.${msg.reason}`) : msg.reason);
-      break;
-    default: break;
-  }
-}
-
-// ================================================================
-// screens
-// ================================================================
-
-// ---------------- phones: play sideways ----------------
-// Held upright, a phone squeezes the table and puts your cards right under the buttons.
-// Once per visit, a game in portrait suggests turning it; Android can lock it sideways
-// (in fullscreen), elsewhere the hint goes away as soon as the phone is turned.
-
 const touchScreen = matchMedia('(pointer: coarse)');
 const portrait = matchMedia('(orientation: portrait) and (max-width: 640px)');
-let rotateSkipped = false;
-try { rotateSkipped = sessionStorage.getItem('uno.rotateSkip') === '1'; } catch { /* ignore */ }
-
-function updateRotateHint() {
-  const show = document.body.dataset.screen === 'game' && touchScreen.matches && portrait.matches && !rotateSkipped;
-  $('#rotate-hint').classList.toggle('hidden', !show);
-  $('#rotate-hint [data-action="rotate-lock"]').classList.toggle('hidden', !screen.orientation?.lock);
-}
-portrait.addEventListener?.('change', updateRotateHint);
-
-async function lockLandscape() {
-  try {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
-    await screen.orientation.lock('landscape');
-  } catch {
-    toast(t('rotate.manual'), 'info', 3500);
-  }
-}
-
-function skipRotate() {
-  rotateSkipped = true;
-  try { sessionStorage.setItem('uno.rotateSkip', '1'); } catch { /* ignore */ }
-  updateRotateHint();
-}
-
-// Phones dim and lock mid-game otherwise, which drops the connection.
-// (Browsers only offer this on https or localhost, e.g. the online link.)
-let wakeLock = null; // Promise of the lock, or of null if refused
-function keepAwake(on) {
-  if (!on || document.hidden) { wakeLock?.then(l => l?.release()); wakeLock = null; return; }
-  if (!wakeLock && navigator.wakeLock) wakeLock = navigator.wakeLock.request('screen').catch(() => null);
-}
-
-function showScreen(name) {
-  for (const s of ['home', 'lobby', 'game']) $(`#screen-${s}`).classList.toggle('hidden', s !== name);
-  document.body.dataset.screen = name;
-  keepAwake(name === 'game');
-  updateRotateHint();
-  if (name === 'home') startRoomPolling(); else stopRoomPolling();
-}
-
-function render(prev) {
-  const s = app.state;
-  if (!s) return;
-  voice.sync(s.members, s.me);
-  renderVoice();
-  if (!s.game) {
-    if (app.resultsKey) { closeModal('results'); app.resultsKey = null; }
-    document.body.dataset.color = 'none';
-    document.body.dataset.side = '';
-    stopTimer();
-    showScreen('lobby');
-    renderLobby(s);
-    app.gameId = null;
-    return;
-  }
-  showScreen('game');
-  renderGame(s, prev);
-}
-
-// ---------------- home ----------------
-
-async function loadInfo() {
-  try {
-    const res = await fetch('/api/info');
-    app.info = await res.json();
-  } catch { app.info = null; }
-  renderAddresses($('#home-addresses'));
-  if (app.state) renderAddresses($('#lobby-addresses'), app.state.code);
-  // the online link takes a few seconds to open (and changes if it reconnects)
-  if (app.info?.online) setTimeout(loadInfo, app.info.publicUrl ? 30000 : 3000);
-}
-
-function renderAddresses(box, code) {
-  if (!box) return;
-  const suffix = code ? `/?room=${code}` : '/';
-  const port = app.info?.port || location.port || 80;
-  const pub = app.info?.publicUrl;
-  // someone who came in through the online link can't use the host's LAN addresses
-  const viaPublic = pub && location.origin === new URL(pub).origin;
-  const lan = viaPublic ? [] : (app.info?.addresses || []).map(a => ({ url: `http://${a.address}:${port}${suffix}`, iface: a.iface, weak: a.address.startsWith('169.254.') }));
-  const list = pub ? [{ url: pub + suffix, iface: t('addr.online'), online: true }, ...lan] : lan;
-  if (code) renderQr(list.find(a => !a.weak)?.url);
-  const pending = app.info?.online && !pub ? `<div class="addr pending"><small>${esc(t('addr.onlineWait'))}</small></div>` : '';
-  if (!list.length) {
-    box.innerHTML = `${pending}<div class="addr"><a href="${esc(location.origin + suffix)}">${esc(location.origin + suffix)}</a></div>
-      <p class="muted small">${esc(t('addr.none'))}</p>`;
-    return;
-  }
-  box.innerHTML = pending + list.map(a => `
-    <div class="addr${a.weak ? ' weak' : ''}${a.online ? ' online' : ''}">
-      <div><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url.replace(/^https?:\/\//, ''))}</a><br><small>${esc(a.iface)}${a.weak ? ` · ${esc(t('addr.weak'))}` : ''}</small></div>
-      <button class="btn ghost sm" data-copy="${esc(a.url)}">${esc(t('btn.copy'))}</button>
-    </div>`).join('');
-}
-
-// Phones scan this to land on the join screen with the room code filled in.
-function renderQr(url) {
-  const box = $('#lobby-qr');
-  box.classList.toggle('hidden', !url);
-  if (!url || box.dataset.url === url) return;
-  box.dataset.url = url;
-  box.querySelector('.qr-img').innerHTML = qrSvg(url);
-}
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // clipboard API needs https/localhost; fall back for LAN addresses
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch { /* ignore */ }
-    ta.remove();
-  }
-  toast(t('toast.copied'), 'good', 1500);
-}
-
-function startRoomPolling() {
-  stopRoomPolling();
-  const poll = async () => {
-    try {
-      const res = await fetch('/api/rooms?game=uno');
-      const { rooms } = await res.json();
-      app.lastRooms = rooms;
-    } catch { app.lastRooms = []; }
-    renderRoomList();
-  };
-  poll();
-  app.roomPollTimer = setInterval(poll, 3000);
-}
-function stopRoomPolling() { clearInterval(app.roomPollTimer); }
-
-function renderRoomList() {
-  const rooms = app.lastRooms;
-  const last = store.get('last', null);
-  const items = [];
-  if (last && rooms.some(r => r.code === last.code)) {
-    items.push(`<button class="room-item" data-rejoin="1"><span><b>${esc(last.code)}</b><br><small>${t('rooms.rejoin', { name: esc(last.name || '?') })}</small></span><span class="status">${esc(t('rooms.rejoinTag'))}</span></button>`);
-  }
-  for (const r of rooms) {
-    if (last && r.code === last.code) continue;
-    items.push(`<button class="room-item" data-join="${esc(r.code)}">
-      <span><b>${esc(r.code)}</b><br><small>${t('rooms.desc', { host: esc(r.host), n: r.players })}</small></span>
-      <span class="status ${r.status === 'playing' ? 'playing' : ''}">${esc(t(`rooms.status.${r.status}`))}</span>
-    </button>`);
-  }
-  $('#room-list').innerHTML = items.join('');
-}
-
-function myName() {
-  const input = $('#name-input');
-  const name = input.value.trim();
-  if (!name) {
-    toast(t('toast.enterName'), 'error');
-    input.focus();
-    return null;
-  }
-  store.set('name', name);
-  return name;
-}
-
-async function createRoom() {
-  const name = myName();
-  if (!name) return;
-  try {
-    const s = await api('create', { name, game: 'uno' });
-    enterRoom(s);
-  } catch (err) { toast(errorMessage(err), 'error'); }
-}
-
-async function joinRoom(code) {
-  const name = myName();
-  if (!name) return;
-  code = String(code || '').trim().toUpperCase();
-  if (code.length !== 4) { toast(t('toast.codeLength'), 'error'); $('#code-input').focus(); return; }
-  const last = store.get('last', null);
-  try {
-    const s = await api('join', { code, name, game: 'uno', token: last?.code === code ? last.token : undefined });
-    enterRoom(s);
-  } catch (err) {
-    // that code belongs to another game of the hub: go there
-    if (err.code === 'wrongGame' && /^[a-z]+$/.test(err.params?.game || '')) { location.href = `/${err.params.game}/?room=${code}`; return; }
-    toast(errorMessage(err), 'error');
-  }
-}
-
-// ---------------- lobby ----------------
-
-function buildSettingsForm() {
-  const form = $('#settings-form');
-  form.innerHTML = SETTINGS_UI.map(s => {
-    const hint = s.hint ? `<small data-i18n="set.${s.key}.hint"></small>` : '';
-    const label = `<span class="lbl"><b data-i18n="set.${s.key}"></b>${hint}</span>`;
-    if (s.type === 'bool') {
-      return `<label class="setting">${label}<span class="switch"><input type="checkbox" name="${s.key}"><i></i></span></label>`;
-    }
-    const opts = s.options.map(([v]) => `<option value="${v}"></option>`).join('');
-    return `<label class="setting">${label}<select name="${s.key}">${opts}</select></label>`;
-  }).join('');
-  labelSettingsForm();
-  form.addEventListener('change', () => {
-    const settings = {};
-    for (const s of SETTINGS_UI) {
-      const el = form.elements[s.key];
-      settings[s.key] = s.type === 'bool' ? el.checked : Number(el.value);
-    }
-    act('settings', { settings });
-  });
-}
-
-function labelSettingsForm() {
-  const form = $('#settings-form');
-  applyStatic(form);
-  for (const s of SETTINGS_UI) {
-    if (s.type !== 'select') continue;
-    const select = form.elements[s.key];
-    for (const [v, label] of s.options) {
-      const opt = [...select.options].find(o => o.value === String(v));
-      if (opt) opt.textContent = label();
-    }
-  }
-}
-
-function fillSettings(settings, editable) {
-  const form = $('#settings-form');
-  for (const s of SETTINGS_UI) {
-    const el = form.elements[s.key];
-    if (s.type === 'bool') el.checked = Boolean(settings[s.key]);
-    else {
-      const v = String(settings[s.key]);
-      if (![...el.options].some(o => o.value === v)) el.add(new Option(v, v));
-      el.value = v;
-    }
-    el.disabled = !editable;
-  }
-  form.elements.challenge.closest('.setting').style.opacity = settings.stacking ? 0.5 : 1;
-  // only means something in UNO Flip
-  form.elements.challengeColor.closest('.setting').classList.toggle('hidden', !settings.flip);
-}
-
-function renderLobby(s) {
-  $('#lobby-code').textContent = s.code;
-  $('#lobby-code-2').textContent = s.code;
-  const host = isHost();
-  const sig = JSON.stringify([s.members, s.hostId, host, getLang()]);
-  if (sig !== app.lobbySig) {
-    app.lobbySig = sig;
-    $('#lobby-count').textContent = `${s.members.length}/10`;
-    $('#lobby-players').innerHTML = s.members.map(m => `
-      <li data-id="${m.id}">
-        ${avatarHtml(m)}
-        <span class="pname">${esc(m.name)}</span>
-        <span class="tags">
-          ${m.id === s.hostId ? `<span class="tag host">${t('tag.host')}</span>` : ''}
-          ${m.id === s.me ? `<span class="tag you">${t('tag.you')}</span>` : ''}
-          ${m.isBot ? `<span class="tag">${t('tag.bot')}</span>` : ''}
-          ${!m.connected ? `<span class="tag off">${t('tag.away')}</span>` : ''}
-          ${voiceTag(m)}
-        </span>
-        ${host && m.id !== s.me ? `<button class="btn ghost sm kick" data-kick="${m.id}" title="${esc(t('lobby.remove', { name: m.name }))}">✕</button>` : ''}
-      </li>`).join('');
-    for (const m of s.members) if (voice.isSpeaking(m.id)) $(`#lobby-players li[data-id="${m.id}"]`)?.setAttribute('data-speaking', '');
-  }
-  $('#btn-add-bot').classList.toggle('hidden', !host || s.members.length >= 10);
-  fillSettings(s.settings, host);
-  $('#rules-lock').textContent = host ? t('lobby.youPick') : t('lobby.hostPicks');
-  const start = $('#btn-start');
-  start.classList.toggle('hidden', !host);
-  start.disabled = s.members.length < 2;
-  start.textContent = s.members.length < 2 ? t('lobby.needPlayers') : t('lobby.start', { n: s.members.length });
-  const hostName = member(s.hostId)?.name || t('theHost');
-  $('#lobby-wait').textContent = host ? t('lobby.allDealt') : t('lobby.waiting', { name: hostName });
-  const addrBox = $('#lobby-addresses');
-  if (!addrBox.children.length || addrBox.dataset.code !== s.code || addrBox.dataset.lang !== getLang()) {
-    addrBox.dataset.code = s.code;
-    addrBox.dataset.lang = getLang();
-    renderAddresses(addrBox, s.code);
-  }
-}
 
 // ================================================================
-// game rendering
+// small helpers
 // ================================================================
+
+// A button's words and icon, redrawn only when they change (a confirm prompt survives a re-render).
+function setLabel(btn, text, mark = '') {
+  const html = `${mark ? ic(mark) : ''}<span>${esc(text)}</span>`;
+  if (btn.dataset.label === html) return;
+  btn.dataset.label = html;
+  btn.innerHTML = html;
+}
+
+// Where a player sits: everyone, you included, has a token on the mat.
+function seatEl(id) {
+  return $(`#seats > .seat[data-id="${id}"]`);
+}
+const anchorFor = id => seatEl(id)?.querySelector('.avatar') || null;
 
 function seatOrder(g) {
   const idx = g.players.findIndex(p => p.id === me());
@@ -647,65 +117,43 @@ function turnOrder(g) {
   return order;
 }
 
-function seatEl(id) {
-  return id === me() ? $('#me-info') : $(`#opponents .seat[data-id="${id}"]`);
+// Where each token goes, in pixels from the middle of the mat. On a tall mat the others sit
+// on an ellipse (you at the bottom); on a wide one they sit in a row along the top edge, close
+// together rather than flung to the corners. Either way they follow the order of play round
+// from you, so the next player is the first one round to your left.
+// On a mat too low for a row above the piles (a phone on its side), the row splits in two and
+// sits level with the piles, left and right of them, still in the order of play.
+function seatPlaces(box, k, short = false) {
+  const css = getComputedStyle(document.documentElement);
+  const px = name => parseFloat(css.getPropertyValue(name)) || 0;
+  const w = box.clientWidth;
+  const h = box.clientHeight;
+  const sw = px('--seat-w');
+  const mx = Math.max(px('--seat-mx'), sw / 2 + 8);
+  const top = px('--seat-top');
+  const step = k > 1 ? Math.min(sw + 56, (w - 2 * mx - sw) / (k - 1)) : 0;
+  const rail = w >= h * 1.2 && (k < 2 || step >= sw + 4);
+  const ry = Math.max(h / 2 - top - 34, 56);
+  // the split row: half the seats on each side of the piles, packed toward them
+  const half = ($('#mat .centre')?.offsetWidth || 120) / 2 + sw / 2 + 14;
+  const nl = Math.ceil(k / 2), nr = k - nl;
+  const side = (n, j) => Math.min(sw + 12, n > 1 ? (w / 2 - mx - half) / (n - 1) : 0) * j;
+  const split = short && rail && w / 2 - mx - half >= (Math.max(nl, 1) - 1) * (sw + 4);
+  return {
+    rail,
+    split,
+    me: { x: 0, y: h / 2 - top },
+    others: Array.from({ length: k }, (_, i) => {
+      if (split) return i < nl ? { x: -half - side(nl, nl - 1 - i), y: 0 } : { x: half + side(nr, i - nl), y: 0 };
+      if (rail) return { x: (i - (k - 1) / 2) * step, y: -(h / 2 - top) };
+      const a = (seatAngles(k)[i] * Math.PI) / 180;
+      return { x: Math.cos(a) * (w / 2 - mx), y: Math.sin(a) * ry };
+    }),
+  };
 }
 
-function anchorFor(id) {
-  if (document.body.dataset.screen === 'lobby') return $(`#lobby-players li[data-id="${id}"] .avatar`);
-  const el = seatEl(id);
-  return el ? el.querySelector('.avatar') || el : null;
-}
-
-function renderGame(s, prev) {
-  const g = s.game;
-  const boot = app.booting;
-  if (app.gameId !== g.id) {
-    app.gameId = g.id;
-    app.lastSeq = 0;
-    if (!boot) { app.logEvents = []; $('#log-list').innerHTML = ''; }
-  }
-  const handRects = new Map($$('#hand .card').map(el => [Number(el.dataset.id), el.getBoundingClientRect()]));
-  const myP = g.players.find(p => p.id === s.me);
-  const myTurn = g.phase === 'play' && g.current === s.me;
-
-  document.body.dataset.color = g.phase === 'play' ? g.color : 'none';
-  document.body.dataset.side = g.settings.flip && g.phase === 'play' ? g.side : '';
-  setSide(g.side);
-  $('#g-code').textContent = s.code;
-  const target = g.settings.targetScore;
-  $('#g-round').textContent = target
-    ? t('game.roundTarget', { n: g.round, target })
-    : t('game.roundSingle', { n: g.round });
-
-  renderOpponents(s, g);
-  renderTurnStrip(g);
-  renderPiles(g, myTurn);
-  renderTableInfo(g);
-  renderMe(s, g, myP, myTurn);
-  const newCards = renderHand(g, myTurn);
-  renderActions(g, myP, myTurn);
-  renderStatus(g, myP, myTurn);
-  renderLeaderboard(g);
-  startTimer();
-
-  // A hidden tab doesn't run animation frames: flights would pile up (keeping the
-  // played cards hidden on the pile) and all fire at once when you come back.
-  const quiet = boot || document.hidden;
-  if (!quiet && newCards.length) animateNewCards(newCards, handSource(g));
-  processEvents(g, handRects, quiet);
-  maybeShowResults(g, boot);
-
-  if (myTurn && !app.prevMyTurn && !boot) {
-    sfx.turn();
-    vibrate(40);
-  }
-  app.prevMyTurn = myTurn;
-  document.title = myTurn && document.hidden ? t('title.turn') : t('title.page');
-}
-
-// Opponents sit around an ellipse, you are always at the bottom (90° in screen coordinates).
-// Seat order follows turn order clockwise, so the next player sits on your left.
+// You sit at the bottom (90°); the others follow the order of play round the mat, so the
+// next player is the first one round to your left.
 function seatAngles(k) {
   if (k === 1) return [270];
   const gap = Math.max(360 / (k + 1), 45);
@@ -713,49 +161,151 @@ function seatAngles(k) {
   return Array.from({ length: k }, (_, i) => 90 + gap + i * step);
 }
 
-function avatarWrap(m, count) {
-  const badge = count == null ? '' : `<span class="count-badge" title="${esc(t('cards.count', { n: count }))}"><i></i>${count}</span>`;
-  return `<div class="avatar-wrap"><span class="ring"></span>${avatarHtml(m)}${badge}</div>`;
+const rectAround = (el, w) => {
+  const r = el.getBoundingClientRect();
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  return { left: cx - w / 2, top: cy - (w * 1.5) / 2, width: w, height: w * 1.5 };
+};
+const pileRect = () => $('#discard-pile').getBoundingClientRect();
+const avatar = id => anchorFor(id);
+
+// ================================================================
+// state → table
+// ================================================================
+
+function forgetTable() {
+  Object.assign(G, { gameId: null, lastSeq: 0, logEvents: [], sel: null, resultsKey: null, unoArmed: false, unoLate: false, prevMyTurn: false, peek: false, sig: {} });
+}
+
+function leaveTable() {
+  clearTimeout(G.resultsTimer);
+  closeBacks();
+  endDrop();
+  if (!G.gameId) return;
+  sh.closeModal('results');
+  stopTimer();
+  forgetTable();
+  document.body.dataset.color = 'none';
+  document.body.dataset.side = '';
+  updateRotateHint(false);
+}
+
+function renderState(s) {
+  const game = s.game;
+  // another room (or the same one joined again): nothing of the old table carries over
+  if (sh.session !== G.room) {
+    G.room = sh.session;
+    forgetTable();
+    sh.clearLog();
+  }
+  if (!game) return leaveTable();
+
+  const boot = sh.app.booting;   // the first state after (re)connecting plays nothing
+  if (G.gameId !== game.id) {
+    G.gameId = game.id;
+    G.lastSeq = 0;
+    if (!boot) { G.logEvents = []; sh.clearLog(); }
+  }
+  renderGame(s, game, boot);
+}
+
+function renderGame(s, game, boot) {
+  const handRects = new Map($$('#hand .card').map(el => [Number(el.dataset.id), el.getBoundingClientRect()]));
+  const myP = game.players.find(p => p.id === s.me);
+  const myTurn = game.phase === 'play' && game.current === s.me;
+
+  // the mat's rim shows the color in play
+  document.body.dataset.color = game.phase === 'play' ? game.color : 'none';
+  document.body.dataset.side = game.settings.flip && game.phase === 'play' ? game.side : '';
+  setSide(game.side);
+  const target = game.settings.targetScore;
+  sh.setRound(target ? t('game.roundTarget', { n: game.round, target }) : t('game.roundSingle', { n: game.round }));
+
+  $('#mat').classList.toggle('timer', Boolean(game.settings.turnTimer));
+  renderSeats(s, game);
+  renderNow(game);
+  renderPiles(game, myTurn);
+  const fresh = renderHand(game, myTurn);
+  renderActions(game, myP, myTurn);
+  renderStatus(game, myP, myTurn);
+  startTimer();
+
+  // A hidden tab doesn't run animation frames: flights would pile up (keeping the
+  // played cards hidden on the pile) and all fire at once when you come back.
+  const quiet = boot || document.hidden;
+  if (!quiet && fresh.length) animateNewCards(fresh, handSource(game));
+  processEvents(game, handRects, quiet);
+  maybeShowResults(game, boot);
+
+  if (myTurn && !G.prevMyTurn && !boot) {
+    sfx.turn();
+    vibrate(40);
+  }
+  G.prevMyTurn = myTurn;
+  document.title = myTurn && document.hidden ? t('title.turn') : t('title.page');
 }
 
 // Seats are kept and patched in place (class, position, contents) instead of being
 // rebuilt every turn, so the DOM churn stays tiny and the turn ring keeps its state.
-function renderOpponents(s, g) {
-  const box = $('#opponents');
-  const amIn = g.players.some(p => p.id === s.me);
-  const seats = seatOrder(g);
-  const angles = seatAngles(seats.length);
+function renderSeats(s, game) {
+  const box = $('#seats');
+  const inPlay = game.players.some(p => p.id === s.me);
+  const others = seatOrder(game);
+  const list = inPlay ? [game.players.find(p => p.id === s.me), ...others] : others;
+  const next = game.phase === 'play' ? turnOrder(game)[1]?.id : null;
   const live = new Set();
-  const next = g.phase === 'play' ? turnOrder(g)[1]?.id : null;
-  seats.forEach((p, i) => {
-    const m = member(p.id);
+  // a mat too low for a row of seats, the piles and you: your token moves into the dock
+  const short = box.clientHeight < 250;
+  const pos = seatPlaces(box, others.length, short);
+  box.classList.toggle('rail', pos.rail);
+  box.classList.toggle('split', pos.split);
+  $('#mat').classList.toggle('short', short);
+  $('#mat').classList.toggle('split', pos.split);
+
+  for (const [i, p] of list.entries()) {
+    const at = inPlay && i === 0 ? pos.me : pos.others[i - (inPlay ? 1 : 0)];
+    const m = sh.member(p.id);
+    const playing = game.phase === 'play' && p.id === game.current;
     const cls = ['seat'];
-    if (p.id === g.current) cls.push('turn');
+    if (playing) cls.push('turn');
     if (p.id === next) cls.push('next');
     if (p.vulnerable) cls.push('vulnerable');
     if (m && !m.connected) cls.push('offline');
     if (p.place) cls.push('done');
-    const a = (angles[i] * Math.PI) / 180;
-    const style = `--sx:${Math.cos(a).toFixed(3)};--sy:${Math.sin(a).toFixed(3)}`;
-    const status = p.place
-      ? `<span class="place">${t('seat.place', { n: p.place })}</span>`
-      : `<span class="score">${t('seat.score', { n: p.score })}</span>`;
-    const flag = p.id === g.current && g.phase === 'play' ? `<span class="seat-flag now">${t('seat.now')}</span>`
-      : p.id === next ? `<span class="seat-flag">${t('seat.next')}</span>` : '';
-    const inner = `${flag}${avatarWrap(m, p.place ? null : p.count)}
-      <span class="seat-text"><span class="seat-name">${esc(m?.name ?? '?')}${p.id === g.dealer ? ' <span class="dealer-tag">(D)</span>' : ''}${voiceTag(m)}</span>
-      <span class="seat-meta">${status}</span></span>
-      ${p.backs?.length ? backsHtml(p.backs, g.side) : ''}
-      ${p.uno ? '<span class="uno-tag">UNO</span>' : ''}
-      ${p.vulnerable && amIn && g.phase === 'play' ? `<button class="catch-btn" data-catch="${p.id}">${t('seat.catch')}</button>` : ''}`;
+    if (p.id === s.me) cls.push('me');
+    if (at.x < -1) cls.push('left');
+    const style = `--ox:${at.x.toFixed(1)}px;--oy:${at.y.toFixed(1)}px`;
 
-    let el = box.querySelector(`:scope > .seat[data-id="${p.id}"]`);
+    const flag = p.place
+      ? `<span class="flag place">${esc(t('seat.placeShort', { n: p.place }))}</span>`
+      : playing ? `<span class="flag now">${esc(t('seat.now'))}</span>`
+      : p.id === next ? `<span class="flag">${esc(t('seat.next'))}</span>` : '';
+    // under the name: only what is out of the ordinary
+    const meta = p.place
+      ? (p.roundPoints || p.bonus ? `+${t('seat.score', { n: p.roundPoints + p.bonus })}` : '')
+      : m && !m.connected ? t('tag.away') : '';
+    const cards = esc(t('cards.count', { n: p.count }));
+    const inner = `${flag}
+      <span class="avatar-wrap"><span class="ring"></span>${avatarHtml(m)}${p.place ? '' : `<span class="count" role="img" aria-label="${cards}"><i></i>${p.count}</span>`}</span>
+      <span class="sname"><span>${esc(m?.name ?? '?')}</span>${p.id === game.dealer && !p.place ? `<i class="dealer" title="${esc(t('seat.dealer'))}">D</i>` : ''}</span>
+      ${meta ? `<span class="smeta">${esc(meta)}</span>` : ''}
+      ${p.backs?.length ? `<button class="backs" type="button" data-backs="${p.id}" title="${esc(t('flip.backsTitle'))}" aria-label="${esc(t('flip.backsOf', { name: m?.name ?? '?' }))}">${backsHtml(p.backs)}</button>` : ''}
+      ${p.uno ? '<span class="uno-tag">UNO</span>' : ''}
+      ${p.vulnerable && inPlay && game.phase === 'play' ? `<button class="catch" type="button" data-catch="${p.id}">${esc(t('seat.catch'))}</button>` : ''}`;
+
+    let el = G.seats.get(p.id);
     if (!el) {
       el = document.createElement('div');
+      el.className = 'seat';
       el.dataset.id = p.id;
-      box.appendChild(el);
-      if (!vfx.motion.reduced) el.animate([{ opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1 }], { duration: 320, easing: 'cubic-bezier(.3,1.5,.5,1)' });
+      el.setAttribute('role', 'group');
+      G.seats.set(p.id, el);
     }
+    const home = p.id === s.me && short ? $('#me-slot') : box;
+    if (el.parentElement !== home) home.appendChild(el);
+    const label = `${p.id === s.me ? `${t('you')}: ` : ''}${m?.name ?? '?'}${p.place ? `, ${t('seat.place', { n: p.place })}` : p.count ? `, ${t('cards.count', { n: p.count })}` : ''}${playing ? `, ${t('seat.now').toLowerCase()}` : ''}`;
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
     const className = cls.join(' ');
     if (el.className !== className) el.className = className;
     if (el.getAttribute('style') !== style) el.setAttribute('style', style);
@@ -763,30 +313,22 @@ function renderOpponents(s, g) {
       el.innerHTML = inner;
       el._html = inner;
     }
-    live.add(el);
-  });
-  for (const el of box.querySelectorAll(':scope > .seat')) if (!live.has(el)) el.remove();
+    if (sh.voice.isSpeaking(p.id)) el.querySelector('.avatar')?.setAttribute('data-speaking', '');
+    live.add(p.id);
+  }
+  for (const [id, el] of G.seats) if (!live.has(id)) { el.remove(); G.seats.delete(id); }
 
-  // spectators who'll join next round
+  // spectators, dealt in at the next game
   const waiting = s.members.filter(m => m.waiting);
-  let chip = box.querySelector(':scope > .waiting-chip');
-  if (waiting.length) {
-    if (!chip) {
-      chip = document.createElement('div');
-      chip.className = 'waiting-chip';
-      box.appendChild(chip);
-    }
-    chip.textContent = `👀 ${waiting.map(w => w.name).join(', ')} · ${t('seat.joinsNext')}`;
-  } else chip?.remove();
+  const chip = $('#waiting');
+  chip.classList.toggle('hidden', !waiting.length);
+  if (waiting.length) chip.innerHTML = `${icon('clock')}<span>${waiting.map(w => esc(w.name)).join(', ')}</span><small>${esc(t('seat.joinsNext'))}</small>`;
 }
 
 // UNO Flip: the other side of an opponent's cards faces the table, so everyone sees it.
 const BACKS_SHOWN = 8;
-function backsHtml(backs, side) {
-  const dark = side !== 'dark';
-  const cards = backs.slice(0, BACKS_SHOWN).map(b => createCard({ id: 0, ...b }, b.value === 'wild' ? dark : undefined).outerHTML);
-  const more = backs.length > BACKS_SHOWN ? `<span class="more">+${backs.length - BACKS_SHOWN}</span>` : '';
-  return `<div class="backs" title="${esc(t('flip.backsTitle'))}">${cards.join('')}${more}</div>`;
+function backsHtml(backs) {
+  return `${backs.slice(0, BACKS_SHOWN).map(() => createBack().outerHTML).join('')}${backs.length > BACKS_SHOWN ? `<span class="more">+${backs.length - BACKS_SHOWN}</span>` : ''}`;
 }
 
 let backsPop = null;
@@ -796,17 +338,18 @@ function closeBacks() {
   backsPop = null;
 }
 
+// Tap a player: the other side of their cards, big enough to read.
 function toggleBacks(seat) {
   const id = seat.dataset.id;
   const open = backsPop?.id === id;
   closeBacks();
-  const g = app.state?.game;
-  const p = g?.players.find(x => x.id === id);
+  const game = sh.state?.game;
+  const p = game?.players.find(x => x.id === id);
   if (open || !p?.backs?.length) return;
-  const dark = g.side !== 'dark';
+  const dark = game.side !== 'dark';
   const el = document.createElement('div');
   el.className = 'backs-pop';
-  el.innerHTML = `<b>${esc(t('flip.backsOf', { name: member(id)?.name ?? '?' }))}</b><div class="cards">${
+  el.innerHTML = `<b>${esc(t('flip.backsOf', { name: sh.member(id)?.name ?? '?' }))}</b><div class="cards">${
     p.backs.map(b => createCard({ id: 0, ...b }, b.value === 'wild' ? dark : undefined).outerHTML).join('')}</div>`;
   document.body.appendChild(el);
   // under the seat if it sits in the top half of the screen, otherwise above it
@@ -820,138 +363,96 @@ function toggleBacks(seat) {
   backsPop = { id, el, timer: setTimeout(closeBacks, 6000) };
 }
 
+// What changes mid-game, in words, up in the top bar: the color, the direction, the side.
+function renderNow(game) {
+  const dir = t(game.direction > 0 ? 'dir.cw' : 'dir.ccw');
+  const html = game.phase !== 'play' ? '' : [
+    `<i title="${esc(colorName(game.color))}"></i>${esc(cap(colorName(game.color)))}`,
+    `<span class="lg-dir" title="${esc(dir)}" role="img" aria-label="${esc(dir)}">${ic(game.direction > 0 ? 'cw' : 'ccw')}</span>`,
+    game.settings.flip ? `<span class="side">${esc(t(`side.${game.side}`))}</span>` : '',
+  ].join('');
+  if (html === G.sig.now) return;
+  G.sig.now = html;
+  $('#g-now').innerHTML = html;
+}
+
 // What a pending draw costs: "+4", or "+?" for a Wild Draw Color.
 const pendingLabel = p => (p.type === 'wildColor' ? '+?' : `+${p.count}`);
 
-// The order of play spelled out: who's on now, who's next, and when it's your turn.
-let stripSig = '';
-function renderTurnStrip(g) {
-  const box = $('#turn-strip');
-  const order = g.phase === 'play' ? turnOrder(g) : [];
-  const html = order.length ? `<span class="strip-dir" title="${esc(t(g.direction > 0 ? 'dir.cw' : 'dir.ccw'))}">${g.direction > 0 ? '↻' : '↺'}</span>${order.map((p, i) => {
-    const mine = p.id === me();
-    const cls = `chip${i === 0 ? ' now' : ''}${i === 1 ? ' next' : ''}${mine ? ' me' : ''}`;
-    const name = mine ? t('you') : member(p.id)?.name ?? '?';
-    const tag = i === 0 ? `<small>${esc(t('strip.now'))}</small>` : i === 1 ? `<small>${esc(t('strip.next'))}</small>` : '';
-    return `${i ? '<i class="arrow">→</i>' : ''}<span class="${cls}">${tag}<b>${esc(name)}</b><em>${p.count}</em></span>`;
-  }).join('')}` : '';
-  if (html === stripSig) return;
-  stripSig = html;
-  box.innerHTML = html;
-  box.classList.toggle('hidden', !html);
-  box.querySelector('.chip.now')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
-
-// Plain-words reminder of the two things that change mid-game: the color and the direction.
-let infoSig = '';
-function renderTableInfo(g) {
-  const box = $('#table-info');
-  const html = g.phase !== 'play' ? '' : `
-    ${g.settings.flip ? `<span class="info-chip side-chip ${g.side === 'dark' ? 'dark' : ''}">${esc(t(`side.${g.side}`))}</span>` : ''}
-    <span class="info-chip color-chip" data-c="${esc(g.color)}"><i></i>${esc(cap(colorName(g.color)))}</span>
-    <span class="info-chip">${g.direction > 0 ? '↻' : '↺'} ${esc(t(g.direction > 0 ? 'dir.cw' : 'dir.ccw'))}</span>`;
-  if (html === infoSig) return;
-  infoSig = html;
-  box.innerHTML = html;
-}
-
-// Finished players by rank (last-standing), then whoever is still holding cards.
-let boardSig = '';
-function renderLeaderboard(g) {
-  const box = $('#leaderboard');
-  const out = g.players.filter(p => p.place).sort((a, b) => a.place - b.place);
-  const show = g.phase === 'play' && out.length > 0;
-  box.classList.toggle('hidden', !show);
-  $('#table').classList.toggle('has-board', show);
-  if (!show) return;
-  const name = p => esc(member(p.id)?.name ?? '?') + (p.id === me() ? esc(t('res.youSuffix')) : '');
-  const rows = out.map(p => `<li class="${p.id === me() ? 'me' : ''}"><span class="rk">${esc(t('board.rank', { n: p.place }))}</span><span class="nm">${name(p)}</span><span class="pt">+${p.roundPoints}</span></li>`);
-  const still = g.players.filter(p => !p.place).map(p => `<li class="in${p.id === me() ? ' me' : ''}"><span class="rk">•</span><span class="nm">${name(p)}</span><span class="pt">${esc(t('cards.count', { n: p.count }))}</span></li>`);
-  const html = `<h4>${esc(t('board.title'))}</h4><ol>${rows.join('')}${still.join('')}</ol>`;
-  if (html !== boardSig) {
-    boardSig = html;
-    box.innerHTML = html;
-  }
-}
-
-let drawSig = '';
-let discardSig = '';
-function renderPiles(g, myTurn) {
+function renderPiles(game, myTurn) {
   const draw = $('#draw-pile');
-  const can = myTurn && g.canDraw;
-  const back = g.drawBack;
-  const sigD = `${g.drawPile}|${pendingLabel(g.pending)}|${can}|${getLang()}|${back ? `${back.color}:${back.value}` : ''}|${g.side}`;
-  if (sigD !== drawSig) {
-    drawSig = sigD;
+  const can = myTurn && game.canDraw;
+  const back = game.drawBack;
+  const sigD = `${game.drawPile}|${pendingLabel(game.pending)}|${can}|${back ? `${back.color}:${back.value}` : ''}|${game.side}`;
+  if (sigD !== G.sig.draw) {
+    G.sig.draw = sigD;
     draw.innerHTML = '';
-    const layers = Math.max(1, Math.min(3, g.drawPile));
+    const layers = Math.max(1, Math.min(3, game.drawPile));
     for (let i = 0; i < layers; i++) draw.appendChild(createBack());
-    if (!g.drawPile) draw.lastChild.style.opacity = '0.25';
+    if (!game.drawPile) draw.lastChild.style.opacity = '0.25';
     // UNO Flip: the deck lies face down, so its top card shows its other side
     if (back) {
-      const top = createCard({ id: 0, ...back }, back.value === 'wild' ? g.side !== 'dark' : undefined);
+      const top = createCard({ id: 0, ...back }, back.value === 'wild' ? game.side !== 'dark' : undefined);
       top.classList.add('other-side');
+      top.removeAttribute('role');
       draw.lastChild.replaceWith(top);
     }
-    draw.insertAdjacentHTML('beforeend', `<span class="pile-count">${t('pile.left', { n: g.drawPile })}</span>`);
-    if (g.pending.count > 0) draw.insertAdjacentHTML('beforeend', `<span class="pending-badge">${pendingLabel(g.pending)}</span>`);
+    draw.insertAdjacentHTML('beforeend', `<span class="pile-count">${esc(t('pile.left', { n: game.drawPile }))}</span>`);
+    if (game.pending.count > 0) draw.insertAdjacentHTML('beforeend', `<span class="pending-badge">${pendingLabel(game.pending)}</span>`);
     draw.classList.toggle('can', can);
     draw.disabled = !can;
   }
 
   const discard = $('#discard-pile');
-  const sigX = `${g.recent.map(c => c.id).join(',')}|${g.color}|${g.side}|${getLang()}`;
-  if (sigX !== discardSig) {
-    discardSig = sigX;
+  const sigX = `${game.recent.map(c => c.id).join(',')}|${game.color}|${game.side}`;
+  if (sigX !== G.sig.discard) {
+    G.sig.discard = sigX;
     discard.innerHTML = '';
-    g.recent.forEach((c, i) => {
+    game.recent.forEach((c, i) => {
       const el = createCard(c);
-      const isTop = i === g.recent.length - 1;
-      el.style.transform = `rotate(${tiltFor(c.id)}deg)`;
+      const isTop = i === game.recent.length - 1;
+      el.style.rotate = `${tiltFor(c.id)}deg`;
       el.classList.toggle('under', !isTop);
-      if (isTop) el.classList.add('top');
       discard.appendChild(el);
     });
-    discard.dataset.wild = g.top.color === 'wild' ? g.color : '';
+    discard.dataset.wild = game.top?.color === 'wild' ? game.color : '';
   }
 
-  $('#direction').classList.toggle('hidden', g.phase !== 'play');
-  setRing(g.direction, g.pending.count > 0);
+  const ring = $('#direction');
+  ring.classList.toggle('hidden', game.phase !== 'play');
+  setRing(game.direction, game.pending.count > 0);
 }
 
-function renderMe(s, g, myP, myTurn) {
-  const box = $('#me-info');
-  const m = member(s.me);
-  let cls = 'me-info';
-  let html;
-  if (!myP) {
-    html = `${avatarWrap(m)}<div class="seat-info"><span class="seat-name">${esc(m?.name)}</span><span class="seat-meta">${t('me.spectating')}</span></div>`;
-  } else {
-    cls += `${myTurn ? ' turn' : ''}${myP.vulnerable ? ' vulnerable' : ''}${myP.place ? ' done' : ''}`;
-    const meta = myP.place ? t('me.out', { place: myP.place, pts: myP.score }) : t('me.meta', { n: myP.count, pts: myP.score });
-    html = `${avatarWrap(m)}<div class="seat-info"><span class="seat-name">${esc(m?.name)} ${t('me.you')}</span><span class="seat-meta">${meta}</span></div>`;
-  }
-  // patched only when it changes: rebuilding restarts the turn glow and timer ring
-  if (box.className !== cls) box.className = cls;
-  if (box._html !== html) {
-    box.innerHTML = html;
-    box._html = html;
-  }
+// A wild's face doesn't say its side: when peeking, the other side is the one not in play.
+function cardFace(card, peek, side) {
+  const el = peek && card.value === 'wild' ? createCard(card, side !== 'dark') : createCard(card);
+  el.setAttribute('role', 'button');
+  return el;
 }
 
-function renderHand(g, myTurn) {
+function renderHand(game, myTurn) {
   const hand = $('#hand');
-  const cards = g.hand ? sortHand(g.hand, app.sortMode) : [];
-  const playable = new Set(g.playable);
+  const wrap = $('#hand-wrap');
+  const cards = game.hand ? sortHand(game.hand, G.sortMode) : [];
+  const playable = new Set(game.playable);
   // UNO Flip: peek at the other side of your hand; it turns back when your turn comes
   const canPeek = Boolean(cards[0]?.back);
-  if (myTurn && !app.wasMyTurn) app.peek = false;
-  app.wasMyTurn = myTurn;
-  const peek = app.peek = app.peek && canPeek;
+  if (myTurn && !G.wasMyTurn) G.peek = false;
+  G.wasMyTurn = myTurn;
+  const peek = G.peek = G.peek && canPeek;
+  wrap.classList.toggle('hidden', !cards.length);
+  setLabel($('#btn-peek'), t('flip.peek'), 'eye');
   $('#btn-peek').classList.toggle('hidden', !canPeek);
   $('#btn-peek').classList.toggle('on', peek);
-  $('#hand-wrap').classList.toggle('peeking', peek);
+  $('#btn-peek').title = t('flip.peekTitle');
+  $('#btn-peek').setAttribute('aria-label', t('flip.peekTitle'));
+  $('#btn-peek').setAttribute('aria-pressed', String(peek));
+  setLabel($('#btn-sort'), t(`sort.${G.sortMode}`), 'sort');
+  $('#btn-sort').title = t('sort.title', { mode: t(`sort.${G.sortMode}`) });
+  $('#btn-sort').setAttribute('aria-label', $('#btn-sort').title);
+  wrap.classList.toggle('peeking', peek);
   hand.classList.toggle('my-turn', myTurn && !peek);
+
   const existing = new Map($$('.card', hand).map(el => [Number(el.dataset.id), el]));
   const ordered = [];
   const fresh = [];
@@ -963,50 +464,48 @@ function renderHand(g, myTurn) {
       existing.delete(c.id);
       if (el.dataset.face !== faceKey) {
         // turned over by a Flip (or a peek): same card, other face
-        const turned = cardFace(shown, peek, g.side);
+        const turned = cardFace(shown, peek, game.side);
         turned.tabIndex = 0;
         el.replaceWith(turned);
         el = turned;
       }
     } else {
-      el = cardFace(shown, peek, g.side);
+      el = cardFace(shown, peek, game.side);
       el.tabIndex = 0;
       fresh.push(el);
     }
     el.dataset.face = faceKey;
     el.classList.toggle('playable', !peek && myTurn && playable.has(c.id));
     el.classList.toggle('jump', !peek && !myTurn && playable.has(c.id));
-    el.classList.toggle('drawn', g.drawn === c.id);
+    el.classList.toggle('drawn', game.drawn === c.id);
     el.classList.remove('hide-for-fly');
-    if (!app.drop && !drag.active) el.classList.remove('drag-src');
+    if (!G.drop && !drag.active) el.classList.remove('drag-src');
     ordered.push(el);
   }
   for (const el of existing.values()) el.remove();
   ordered.forEach((el, i) => { if (hand.children[i] !== el) hand.insertBefore(el, hand.children[i] || null); });
-  const sel = app.sel;
-  if (sel && (!g.playable.includes(sel.ids[0]) || sel.ids.some(id => !g.hand.some(c => c.id === id)))) app.sel = null;
+  const sel = G.sel;
+  if (sel && (!game.playable.includes(sel.ids[0]) || sel.ids.some(id => !game.hand.some(c => c.id === id)))) G.sel = null;
   renderSel();
   layoutHand();
   return fresh;
 }
 
-// A wild's face doesn't say its side: when peeking, the other side is the one not in play.
-function cardFace(card, peek, side) {
-  return peek && card.value === 'wild' ? createCard(card, side !== 'dark') : createCard(card);
-}
-
 function togglePeek() {
-  const g = app.state?.game;
-  if (!g?.hand?.[0]?.back) return;
-  app.peek = !app.peek;
-  if (app.peek) clearSel();
-  renderHand(g, g.current === me() && g.phase === 'play');
+  const game = sh.state?.game;
+  if (!game?.hand?.[0]?.back) return;
+  G.peek = !G.peek;
+  if (G.peek) clearSel();
+  sfx.card();
+  renderHand(game, game.current === me() && game.phase === 'play');
+  if (motionStill()) return;
   for (const el of $$('#hand .card')) {
     el.classList.remove('turning');
     void el.offsetWidth; // restart the animation
     el.classList.add('turning');
   }
 }
+const motionStill = () => document.documentElement.classList.contains('calm');
 
 // Cards shrink a little when the hand gets big, overlap to fit, and sit on a gentle arc.
 function layoutHand() {
@@ -1020,24 +519,29 @@ function layoutHand() {
   // rows instead, the back row peeking out above the front one.
   hand.style.setProperty('--hs', '1');
   const full = hand.children[0].offsetWidth || 80;
-  const rows = n >= 7 && wrap.clientWidth < 700 && gapFor(n, full, wrap.clientWidth - 24 - full * 0.4) < -full * 0.3;
+  const rows = n >= 7 && wrap.clientWidth < 700 && gapFor(n, full, wrap.clientWidth - 16 - full * 0.4) < -full * 0.3;
   hand.classList.toggle('rows', rows);
   if (rows) {
     const per = Math.ceil(n / 2);
-    const gap = Math.max(gapFor(per, full, wrap.clientWidth - 24), -full * 0.6);
+    const gap = Math.max(gapFor(per, full, wrap.clientWidth - 16), -full * 0.6);
     hand.style.setProperty('--gap', `${gap}px`);
     hand.style.setProperty('--per1', per - 1);
-    for (const el of hand.children) {
+    for (const [i, el] of [...hand.children].entries()) {
       el.style.setProperty('--rot', '0deg');
       el.style.setProperty('--arc', '0px');
+      // a front row one card shorter sits centred under the back one: every card in it
+      // moves half a card over (moving only the first would put it on top of the second)
+      el.classList.toggle('lead', i >= per && n % 2 === 1);
     }
     return;
   }
 
   hand.style.setProperty('--hs', n > 9 ? Math.max(0.72, 9 / n).toFixed(3) : '1');
   const cw = hand.children[0].offsetWidth || 80;
-  // leave room for the outer cards, which lean out of the row on the arc
-  const avail = wrap.clientWidth - 24 - cw * 0.4;
+  // leave room for the outer cards, which lean out of the row on the arc: a card turned by
+  // `tilt` round a point 1.3 card-heights down leans out by sin(tilt) × 1.95 card widths
+  const lean = Math.sin((Math.min(10, n * 1.1) * Math.PI) / 180) * 1.95 * cw;
+  const avail = wrap.clientWidth - 16 - 2 * lean;
   const gap = Math.max(gapFor(n, cw, avail), -cw * 0.7);
   hand.style.setProperty('--gap', `${gap}px`);
   const mid = (n - 1) / 2;
@@ -1055,7 +559,7 @@ function layoutHand() {
 function handSource(g) {
   let src = null;
   for (const ev of g.events) {
-    if (ev.seq <= app.lastSeq) continue;
+    if (ev.seq <= G.lastSeq) continue;
     if (ev.type === 'swap' && (ev.player === me() || ev.target === me())) {
       src = ev.player === me() ? ev.target : ev.player;
     } else if (ev.type === 'rotate') {
@@ -1091,7 +595,7 @@ function animateNewCards(els, source) {
 function unoMode(g, myP, myTurn) {
   if (!myP || g.phase !== 'play' || !g.hand) return null;
   const count = g.hand.length;
-  if (app.sel && count - app.sel.ids.length === 1 && !g.safe) return 'play';
+  if (G.sel && count - G.sel.ids.length === 1 && !g.safe) return 'play';
   if (g.canUno && (count === 1 || !g.settings.unoLastCard)) return 'call';
   // (playable is also set out of turn when a jump-in is possible)
   if (g.safe || count < 2 || !g.playable.length) return null;
@@ -1102,25 +606,24 @@ function unoMode(g, myP, myTurn) {
 }
 
 function pressUno() {
-  const g = app.state?.game;
-  if (!g) return;
-  const myP = g.players.find(p => p.id === me());
-  const mode = unoMode(g, myP, g.current === me());
-  if (mode === 'play') playCards(app.sel.ids.slice(), { uno: true });
+  const game = sh.state?.game;
+  if (!game) return;
+  const myP = game.players.find(p => p.id === me());
+  const mode = unoMode(game, myP, game.current === me());
+  if (mode === 'play') playCards(G.sel.ids.slice(), { uno: true });
   else if (mode === 'call') {
     // the call is its own request: if the card goes down right after, the play can reach the
     // server first and leave us catchable, so the next play carries the call as well
-    app.unoArmed = true;
-    act('uno');
-  }
-  else if (mode === 'arm') {
+    G.unoArmed = true;
+    sh.act('uno');
+  } else if (mode === 'arm') {
     // a second press must not quietly take the call back: armed stays armed
-    if (!app.unoArmed) sfx.pick();
-    app.unoArmed = true;
-    renderActions(g, myP, g.current === me());
+    if (!G.unoArmed) sfx.pick();
+    G.unoArmed = true;
+    renderActions(game, myP, game.current === me());
   }
   // pressed while a play is still on its way: send the call once the play has landed
-  if (app.busy) app.unoLate = true;
+  if (G.busy) G.unoLate = true;
 }
 
 function renderActions(g, myP, myTurn) {
@@ -1128,41 +631,52 @@ function renderActions(g, myP, myTurn) {
   const count = myP?.count ?? 0;
   const mode = unoMode(g, myP, myTurn);
   // selecting the cards to play ('play') must not drop an earlier press
-  if (!mode) app.unoArmed = false;
+  if (!mode) G.unoArmed = false;
   const safe = g.safe && !myP?.vulnerable;
   uno.classList.toggle('hidden', !mode && !(safe && g.canUno));
   uno.classList.toggle('done', safe);
-  uno.classList.toggle('armed', app.unoArmed);
-  uno.textContent = safe ? t('btn.unoDone') : app.unoArmed ? t('btn.unoArmed') : t('btn.uno');
+  uno.classList.toggle('armed', G.unoArmed);
+  setLabel(uno, safe ? t('btn.unoDone') : G.unoArmed ? t('btn.unoArmed') : t('btn.uno'), safe ? 'check' : '');
   uno.disabled = safe;
-  uno.classList.toggle('hot', !app.unoArmed && (Boolean(myP?.vulnerable) || (mode && mode !== 'call') || (count >= 2 && myTurn && !g.safe && g.playable.length > 0)));
+  uno.classList.toggle('hot', !G.unoArmed && (Boolean(myP?.vulnerable) || (mode && mode !== 'call') || (count >= 2 && myTurn && !g.safe && g.playable.length > 0)));
+
+  // between rounds the host deals the next one from here, so the results dialog can be closed
+  const next = $('#btn-next');
+  next.classList.toggle('hidden', g.phase === 'play' || !sh.isHost());
+  if (g.phase !== 'play') setLabel(next, t(g.phase === 'gameOver' ? 'res.again' : 'res.next'), 'play');
 
   const draw = $('#btn-draw');
   draw.classList.toggle('hidden', !g.canDraw);
-  if (confirmTaps.has(draw)) { /* waiting for the second tap: keep the question showing */ }
-  else if (g.pending.type === 'wildColor') draw.textContent = t('btn.takeUntil', { color: colorName(g.pending.color) });
-  else if (g.pending.count > 0) draw.textContent = t(g.canChallenge ? 'btn.accept' : 'btn.take', { n: g.pending.count });
-  else draw.textContent = t('btn.draw');
-  draw.classList.toggle('warn', g.pending.count > 0);
-  draw.classList.toggle('nudge', myTurn && g.canDraw && !g.playable.length && !g.pending.count);
+  // when nothing can be played, drawing is the one thing to do
+  const only = g.canDraw && myTurn && !g.playable.length && !g.pending.count;
+  draw.classList.toggle('primary', only);
+  draw.classList.toggle('beckon', only);
+  // (while the button asks "draw anyway?", its question stays up)
+  if (!g.canDraw || !G.drawAsk) {
+    if (g.pending.type === 'wildColor') setLabel(draw, t('btn.takeUntil', { color: colorName(g.pending.color) }));
+    else if (g.pending.count > 0) setLabel(draw, t(g.canChallenge ? 'btn.accept' : 'btn.take', { n: g.pending.count }));
+    else setLabel(draw, t('btn.draw'));
+  }
   $('#btn-pass').classList.toggle('hidden', !g.canPass);
   $('#btn-challenge').classList.toggle('hidden', !g.canChallenge);
-  $('#btn-sort').textContent = t(`sort.${app.sortMode}`);
-  $('#btn-sort').classList.toggle('hidden', !myP);
+  $('#btn-challenge').classList.toggle('primary', g.canChallenge);
 }
 
 function renderStatus(g, myP, myTurn) {
   const el = $('#status');
   let text;
   let cls = '';
-  const cur = member(g.current);
+  const cur = sh.member(g.current);
   const curName = cur?.name ?? '?';
-  if (g.phase !== 'play') text = t(g.phase === 'gameOver' ? 'status.gameOver' : 'status.roundOver');
-  else if (!myP) text = t('status.spectating', { name: curName });
+  if (g.phase !== 'play') {
+    text = sh.isHost()
+      ? t(g.phase === 'gameOver' ? 'status.gameOverHost' : 'status.roundOverHost')
+      : t(g.phase === 'gameOver' ? 'res.waitNew' : 'res.waitNext', { name: sh.hostName() });
+  } else if (!myP) text = t('status.spectating', { name: curName });
   else if (myP.place) text = t('status.finished', { place: myP.place, name: curName });
-  else if (app.sel) {
+  else if (G.sel) {
     cls = 'mine';
-    const v = app.sel.value;
+    const v = G.sel.value;
     text = t('multi.hint', { v: isNaN(Number(v)) ? t(`value.${v}`) : v });
   } else if (myTurn) {
     cls = 'mine';
@@ -1172,11 +686,11 @@ function renderStatus(g, myP, myTurn) {
     else if (g.drawn !== null) text = t(g.canPass ? 'status.drawnPass' : 'status.drawnForced');
     else {
       const next = turnOrder(g)[1];
-      text = t(g.playable.length ? 'status.yourTurn' : 'status.noMatch') + (next ? t('status.thenNext', { name: member(next.id)?.name ?? '?' }) : '');
+      text = t(g.playable.length ? 'status.yourTurn' : 'status.noMatch') + (next ? t('status.thenNext', { name: sh.member(next.id)?.name ?? '?' }) : '');
     }
   } else {
     const wait = turnOrder(g).findIndex(p => p.id === me());
-    text = t('status.theirTurn', { name: curName }) + (cur?.isBot ? ' 🤖' : '') + (cur && !cur.connected ? t('status.away') : '');
+    text = t('status.theirTurn', { name: curName }) + (cur && !cur.connected ? t('status.away') : '');
     if (wait === 1) { text += t('status.youNext'); cls = 'soon'; }
     else if (wait > 1) text += t('status.youIn', { n: wait });
   }
@@ -1188,34 +702,46 @@ function renderStatus(g, myP, myTurn) {
 // The ring around the active player's avatar runs down with the turn timer.
 
 function startTimer() {
-  cancelAnimationFrame(app.timerRaf);
-  const g = app.state?.game;
+  cancelAnimationFrame(G.timerRaf);
+  const g = sh.state?.game;
   if (!g || g.phase !== 'play' || !g.settings.turnTimer) return;
   const total = g.settings.turnTimer * 1000;
   const tick = () => {
-    const gg = app.state?.game;
+    const gg = sh.state?.game;
     if (!gg || gg !== g) return;
-    const left = g.turnStartedAt + total - (Date.now() + app.skew);
+    const left = g.turnStartedAt + total - (Date.now() + sh.skew);
     const ring = seatEl(g.current)?.querySelector('.ring');
     if (ring) {
       ring.style.setProperty('--t', Math.max(0, Math.min(1, left / total)).toFixed(4));
       ring.classList.toggle('low', left < 5000);
     }
     const sec = Math.ceil(left / 1000);
-    if (g.current === me() && sec <= 5 && sec > 0 && sec !== app.lastTickSec) { app.lastTickSec = sec; sfx.tick(); }
-    if (left > 0) app.timerRaf = requestAnimationFrame(tick);
+    if (g.current === me() && sec <= 5 && sec > 0 && sec !== G.lastTickSec) { G.lastTickSec = sec; sfx.tick(); }
+    if (left > 0) G.timerRaf = requestAnimationFrame(tick);
   };
   tick();
 }
-function stopTimer() { cancelAnimationFrame(app.timerRaf); }
+function stopTimer() { cancelAnimationFrame(G.timerRaf); }
+
+// ---------------- direction ring ----------------
+// Static otherwise: it only turns over when the direction of play changes.
+
+function setRing(dir, racing) {
+  const ring = $('#direction');
+  ring.classList.toggle('racing', racing);
+  // the arrowheads are drawn clockwise: mirror them when play runs the other way
+  const arrows = $('#dir-arrows');
+  const flipped = dir < 0 ? 'matrix(-1 0 0 1 200 0)' : '';
+  if ((arrows.getAttribute('transform') || '') !== flipped) arrows.setAttribute('transform', flipped);
+}
 
 // ================================================================
 // events → animations, sounds, log
 // ================================================================
 
 function processEvents(g, handRects, boot) {
-  const fresh = g.events.filter(e => e.seq > app.lastSeq);
-  if (g.events.length) app.lastSeq = Math.max(app.lastSeq, g.events[g.events.length - 1].seq);
+  const fresh = g.events.filter(e => e.seq > G.lastSeq);
+  if (g.events.length) G.lastSeq = Math.max(G.lastSeq, g.events[g.events.length - 1].seq);
   const ctx = { drawIdx: 0, playIdx: 0 };
   for (const ev of fresh) {
     logEvent(ev);
@@ -1226,13 +752,6 @@ function processEvents(g, handRects, boot) {
   }
 }
 
-function rectAround(el, w) {
-  const r = el.getBoundingClientRect();
-  const cx = r.left + r.width / 2;
-  const cy = r.top + r.height / 2;
-  return { left: cx - w / 2, top: cy - (w * 1.5) / 2, width: w, height: w * 1.5 };
-}
-
 const centerOf = el => {
   const r = el?.getBoundingClientRect();
   return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2, r } : null;
@@ -1241,12 +760,12 @@ const centerOf = el => {
 // Deal: backs fly round-robin from the deck to every opponent.
 function dealToSeats(g) {
   const from = $('#draw-pile').getBoundingClientRect();
-  const seats = seatOrder(g).filter(p => p.id !== me());
+  const seats = seatOrder(g).filter(p => p.id !== me() && !p.place);
   const per = Math.min(7, ...seats.map(p => p.count));
   seats.forEach((p, si) => {
     const seat = seatEl(p.id);
     if (!seat) return;
-    const to = rectAround(seat.querySelector('.avatar') || seat, 26);
+    const to = rectAround(seat.querySelector('.avatar-wrap') || seat, 26);
     for (let k = 0; k < per; k++) {
       const delay = (k * seats.length + si) * 38;
       const back = createBack();
@@ -1257,26 +776,22 @@ function dealToSeats(g) {
   });
 }
 
-const BONUS_ICON = { catch: '🚨', combo: '⚡', finish: '🎯', streak: '🔥' };
-const bonusChips = list => (list || []).map(b => `<span class="bonus-chip">${BONUS_ICON[b.kind] || '⭐'}+${b.points}</span>`).join('');
-
 // how hard a card hits the pile
 const HEAVY = { wild4: 2.2, wildColor: 2.2, draw5: 2, draw2: 1.5, wild2: 1.5, draw1: 1.2 };
 
 function animateEvent(ev, g, handRects, ctx) {
   const mine = ev.player === me();
-  const avatar = id => anchorFor(id);
   switch (ev.type) {
     case 'play': {
       const pile = $('#discard-pile');
       const toRect = pile.getBoundingClientRect();
-      const dropped = app.drop?.rects.get(ev.card.id);
+      const dropped = G.drop?.rects.get(ev.card.id);
       let fromRect = dropped || (mine ? handRects.get(ev.card.id) : null);
       if (!fromRect) {
         const seat = seatEl(ev.player);
-        fromRect = seat ? rectAround(seat.querySelector('.avatar') || seat, 40) : null;
+        fromRect = seat ? rectAround(seat.querySelector('.avatar-wrap') || seat, 40) : null;
       }
-      if (dropped) app.drop.ghost.querySelector(`[data-id="${ev.card.id}"]`)?.remove();
+      if (dropped) G.drop.ghost.querySelector(`[data-id="${ev.card.id}"]`)?.remove();
       // the card is already drawn on the pile: hide it until the flying copy lands
       const onPile = pile.querySelector(`.card[data-id="${ev.card.id}"]`);
       const heavy = HEAVY[ev.card.value] || (ev.card.color === 'wild' ? 1.4 : 1);
@@ -1302,7 +817,7 @@ function animateEvent(ev, g, handRects, ctx) {
           if (ev.card.color === 'wild') sfx.wild();
         },
       });
-      if (app.drop && ![...app.drop.ghost.children].length) endDrop();
+      if (G.drop && !G.drop.ghost.children.length) endDrop();
       break;
     }
     case 'draw': {
@@ -1321,7 +836,7 @@ function animateEvent(ev, g, handRects, ctx) {
         const seat = seatEl(ev.player);
         if (!seat) break;
         const from = $('#draw-pile').getBoundingClientRect();
-        const to = rectAround(seat.querySelector('.avatar') || seat, 28);
+        const to = rectAround(seat.querySelector('.avatar-wrap') || seat, 28);
         for (let i = 0; i < Math.min(ev.count, 6); i++) {
           vfx.flyArc(createBack(), from, to, { duration: 420, delay: (hit && ctx.playIdx ? 380 : 0) + (ctx.drawIdx + i) * 70, rotTo: 20 + i * 8, lift: 0.15 });
         }
@@ -1334,86 +849,84 @@ function animateEvent(ev, g, handRects, ctx) {
         vfx.stamp(avatar(ev.player), '⊘', '#f5b800');
       }, ctx.playIdx ? 450 : 150);
       break;
-    case 'reverse': {
+    case 'reverse':
       sfx.reverse();
-      const dir = $('#direction');
-      dir.classList.remove('flip');
-      void dir.offsetWidth;
-      dir.classList.add('flip');
+      if (!motionStill()) {
+        const dir = $('#direction');
+        dir.classList.remove('flip');
+        void dir.offsetWidth;
+        dir.classList.add('flip');
+      }
       break;
-    }
-    case 'uno': {
+    case 'uno':
       sfx.uno();
       bubble(avatar(ev.player), t('btn.uno'), 'uno');
       vibrate(60);
       break;
-    }
     case 'caught': {
       sfx.caught();
       bubble(avatar(ev.player), t('ev.caught'), 'bad');
       const n = g.settings.unoPenalty;
-      if (mine) toast(t('toast.caughtMe', { by: nameOf(ev.by), n }), 'error');
-      else if (ev.by === me()) toast(t('toast.youCaught', { who: nameOf(ev.player), n }), 'good');
-      else toast(t('toast.caught', { by: nameOf(ev.by), who: nameOf(ev.player), n }));
+      if (mine) sh.toast(t('toast.caughtMe', { by: sh.nameOf(ev.by), n }), 'error');
+      else if (ev.by === me()) sh.toast(t('toast.youCaught', { who: sh.nameOf(ev.player), n }), 'good');
+      else sh.toast(t('toast.caught', { by: sh.nameOf(ev.by), who: sh.nameOf(ev.player), n }));
       break;
     }
     case 'challenge':
-      toast(t(ev.success ? 'toast.challengeOk' : 'toast.challengeBad', { a: nameOf(ev.player), b: nameOf(ev.target) }), ev.success ? 'good' : 'error', 3200);
+      sh.toast(t(ev.success ? 'toast.challengeOk' : 'toast.challengeBad', { a: sh.nameOf(ev.player), b: sh.nameOf(ev.target) }), ev.success ? 'good' : 'error', 3200);
       break;
     case 'swap': {
       sfx.swap();
-      toast(t('toast.swap', { a: nameOf(ev.player), b: nameOf(ev.target) }), 'info', 3000);
-      const a = centerOf(avatar(ev.player));
-      const b = centerOf(avatar(ev.target));
-      if (a && b) {
+      sh.toast(t('toast.swap', { a: sh.nameOf(ev.player), b: sh.nameOf(ev.target) }), 'info', 3000);
+      if (centerOf(avatar(ev.player)) && centerOf(avatar(ev.target))) {
         vfx.flyArc(createBack(), rectAround(avatar(ev.player), 30), rectAround(avatar(ev.target), 30), { duration: 600, lift: 0.2 });
         vfx.flyArc(createBack(), rectAround(avatar(ev.target), 30), rectAround(avatar(ev.player), 30), { duration: 600, lift: -0.2 });
       }
       break;
     }
-    case 'flip': {
+    case 'flip':
       // after the card that caused it lands
       setTimeout(() => {
         sfx.swap();
-        document.body.classList.remove('flipping');
-        void document.body.offsetWidth;
-        document.body.classList.add('flipping');
-        setTimeout(() => document.body.classList.remove('flipping'), 650);
-        toast(t('ev.flip'), 'info', 1800);
+        if (!motionStill()) {
+          document.body.classList.remove('flipping');
+          void document.body.offsetWidth;
+          document.body.classList.add('flipping');
+          setTimeout(() => document.body.classList.remove('flipping'), 650);
+        }
+        sh.toast(t('ev.flip'), 'info', 1800);
         vibrate([40, 30, 40]);
       }, ctx.playIdx ? 420 : 0);
       break;
-    }
-    case 'bonus': {
+    case 'bonus':
       // after the play or catch that earned it has landed
       setTimeout(() => {
         sfx.shimmer();
-        vfx.stamp(avatar(ev.player), `${BONUS_ICON[ev.kind] || '⭐'}+${ev.points}`, '#3ddc84');
-        if (mine) toast(t('toast.bonus', { label: t(`bonus.${ev.kind}`), pts: ev.points }), 'good', 2200);
+        vfx.stamp(avatar(ev.player), `+${ev.points}`, '#3ddc84');
+        if (mine) sh.toast(t('toast.bonus', { label: t(`bonus.${ev.kind}`), pts: ev.points }), 'good', 2200);
       }, ctx.playIdx ? 600 : 250);
       break;
-    }
     case 'rotate':
       sfx.swap();
-      toast(t('toast.rotate'), 'info', 3000);
+      sh.toast(t('toast.rotate'), 'info', 3000);
       break;
     case 'jumpIn':
       bubble(avatar(ev.player), t('ev.jumpIn'), 'good');
       break;
     case 'timeout':
-      toast(mine ? t('toast.timeoutMe') : t('toast.timeout', { name: nameOf(ev.player) }), mine ? 'error' : 'info');
+      sh.toast(mine ? t('toast.timeoutMe') : t('toast.timeout', { name: sh.nameOf(ev.player) }), mine ? 'error' : 'info');
       break;
     case 'reshuffle':
-      toast(t('toast.reshuffle'), 'info', 1800);
+      sh.toast(t('toast.reshuffle'), 'info', 1800);
       break;
     case 'roundStart':
-      toast(t('toast.roundStart', { n: ev.round }), 'good', 1800);
+      sh.toast(t('toast.roundStart', { n: ev.round }), 'good', 1800);
       requestAnimationFrame(() => dealToSeats(g));
       break;
     case 'finished': {
       setTimeout(mine ? sfx.win : sfx.uno, 300);
-      toast(mine ? t('toast.finishedMe', { place: ev.place, pts: ev.points }) : t('toast.finished', { name: nameOf(ev.player), place: ev.place }), mine ? 'good' : 'info', 2500);
-      bubble(avatar(ev.player), t('seat.place', { n: ev.place }), 'good');
+      sh.toast(mine ? t('toast.finishedMe', { place: ev.place, pts: ev.points }) : t('toast.finished', { name: sh.nameOf(ev.player), place: ev.place }), mine ? 'good' : 'info', 2500);
+      bubble(avatar(ev.player), t('seat.placeShort', { n: ev.place }), 'good');
       if (mine) vfx.confetti(1500);
       break;
     }
@@ -1431,36 +944,73 @@ function animateEvent(ev, g, handRects, ctx) {
       break;
     }
     case 'abandoned':
-      toast(t('toast.abandoned'), 'error', 3500);
+      sh.toast(t('toast.abandoned'), 'error', 3500);
       break;
-    default: break;
+    default:
+      break;
   }
 }
 
-// ---------------- direction ring ----------------
-// Spins with the direction of play (CSS animation), races while a +2/+4 is pending.
-
-function setRing(dir, racing) {
-  const ring = $('#direction');
-  ring.classList.toggle('ccw', dir < 0);
-  ring.classList.toggle('racing', racing);
-  // the arrowheads are drawn clockwise: mirror them when play runs the other way
-  const arrows = $('#dir-arrows');
-  const flipped = dir < 0 ? 'matrix(-1 0 0 1 200 0)' : '';
-  if ((arrows.getAttribute('transform') || '') !== flipped) arrows.setAttribute('transform', flipped);
+// Log lines are HTML, so names are escaped before they go into the template.
+function describe(ev) {
+  const actor = ev.player ?? ev.winner;
+  const p = { who: esc(sh.nameOf(actor)), me: actor === me() };
+  switch (ev.type) {
+    case 'play':
+      return t('log.play', { ...p, card: esc(cardName(ev.card)), color: ev.card.color === 'wild' ? colorName(ev.color) : '' });
+    case 'draw':
+      return t('log.draw', { ...p, n: ev.count, reason: ev.reason === 'draw' ? '' : t(`log.reason.${ev.reason}`) });
+    case 'pass': return t('log.pass', p);
+    case 'skip': return t('log.skip', p);
+    case 'reverse': return t('log.reverse');
+    case 'uno': return t('log.uno', p);
+    case 'caught':
+      return t('log.caught', { by: esc(sh.nameOf(ev.by)), who: esc(sh.nameOf(ev.player)) });
+    case 'challenge':
+      return t('log.challenge', { ...p, target: esc(sh.nameOf(ev.target)), ok: ev.success });
+    case 'swap': return t('log.swap', { ...p, target: esc(sh.nameOf(ev.target)) });
+    case 'rotate': return t('log.rotate');
+    case 'bonus': return t('log.bonus', { ...p, label: t(`bonus.${ev.kind}`), pts: ev.points });
+    case 'flip': return t('log.flip', { dark: ev.side === 'dark', color: colorName(ev.color) });
+    case 'jumpIn': return t('log.jumpIn', p);
+    case 'timeout': return t('log.timeout', p);
+    case 'reshuffle': return t('log.reshuffle');
+    case 'roundStart':
+      return t('log.roundStart', { n: ev.round, dealer: esc(sh.nameOf(ev.dealer, false)), card: esc(cardName(ev.card)) });
+    case 'finished': return t('log.finished', { ...p, place: ev.place, pts: ev.points });
+    case 'roundOver':
+      if (ev.loser) return t('log.lastOne', { who: esc(sh.nameOf(ev.loser)), me: ev.loser === me(), over: ev.gameOver });
+      return t('log.roundOver', { ...p, pts: ev.points, over: ev.gameOver });
+    case 'abandoned': return t('log.abandoned');
+    case 'leave': return t('log.leave');
+    default: return null;
+  }
 }
 
-// ---------------- drag & drop onto the pile ----------------
+function logEvent(ev, keep = true) {
+  if (keep) {
+    G.logEvents.push(ev);
+    if (G.logEvents.length > 200) G.logEvents.shift();
+  }
+  const html = describe(ev);
+  if (!html) return;
+  const dot = ev.type === 'play' ? (ev.card.color === 'wild' ? COLOR_HEX[ev.color] : COLOR_HEX[ev.card.color]) : '';
+  sh.logLine(html, { dot });
+}
 
-const drag = { pile: null, w: 0, h: 0, el: null, x0: 0, y0: 0, active: false, ids: null, ghost: null, over: false, offX: 0, offY: 0, tilt: 0, lastX: 0, lastT: 0, color: null };
+// ================================================================
+// drag & drop onto the pile
+// ================================================================
+
+const drag = { pile: null, w: 0, h: 0, el: null, x0: 0, y0: 0, active: false, ids: null, ghost: null, over: false, offX: 0, offY: 0, tilt: 0, lastX: 0, lastT: 0 };
 
 function dragGroup(el) {
-  const g = app.state?.game;
-  if (!g || g.phase !== 'play' || !g.hand || app.busy) return null;
+  const g = sh.state?.game;
+  if (!g || g.phase !== 'play' || !g.hand || G.busy) return null;
   const id = Number(el.dataset.id);
   const card = g.hand.find(c => c.id === id);
   if (!card) return null;
-  const sel = app.sel;
+  const sel = G.sel;
   if (sel && card.value === sel.value) {
     if (!sel.ids.includes(id)) sel.ids.push(id);
     return sel.ids.slice();
@@ -1474,7 +1024,7 @@ function dragGroup(el) {
 function startDrag(e) {
   const ids = dragGroup(drag.el);
   if (!ids) { drag.el = null; return; }
-  if (app.sel) renderSel();
+  if (G.sel) renderSel();
   drag.ids = ids;
   drag.active = true;
   // the card sits rotated on the arc: its bounding box is bigger than the card itself,
@@ -1489,7 +1039,7 @@ function startDrag(e) {
   ghost.className = 'drag-ghost';
   ghost.style.width = `${lead.width}px`;
   ghost.style.height = `${lead.height}px`;
-  const hand = app.state.game.hand;
+  const hand = sh.state.game.hand;
   ids.forEach((id, i) => {
     const src = $(`#hand .card[data-id="${id}"]`);
     if (!src) return;
@@ -1504,7 +1054,7 @@ function startDrag(e) {
   drag.ghost = ghost;
   drag.lastX = e.clientX;
   drag.lastT = performance.now();
-  drag.pile = $('#discard-pile').getBoundingClientRect(); // read once, not on every move
+  drag.pile = pileRect(); // read once, not on every move
   drag.w = lead.width;
   drag.h = lead.height;
   $('#discard-pile').classList.add('drop-ready');
@@ -1563,10 +1113,10 @@ function resetDragState() {
 }
 
 function endDrop() {
-  if (!app.drop) return;
-  clearTimeout(app.drop.timer);
-  app.drop.ghost.remove();
-  app.drop = null;
+  if (!G.drop) return;
+  clearTimeout(G.drop.timer);
+  G.drop.ghost.remove();
+  G.drop = null;
   for (const el of $$('#hand .drag-src')) el.classList.remove('drag-src');
 }
 
@@ -1575,16 +1125,16 @@ async function dropOnPile() {
   const ids = drag.ids;
   resetDragState();
   // park the ghost on the pile while the play goes through (pickers may open)
-  const pile = $('#discard-pile').getBoundingClientRect();
+  const pile = pileRect();
   ghost.style.transition = 'transform .18s ease-out';
   ghost.style.transform = `translate(${pile.left + (pile.width - drag.w) / 2}px, ${pile.top + (pile.height - drag.h) / 2}px) rotate(0deg) scale(1)`;
   await new Promise(res => setTimeout(res, 190));
   const rects = new Map([...ghost.children].map((c, i) => [ids[i], c.getBoundingClientRect()]));
   for (const [i, c] of [...ghost.children].entries()) c.dataset.id = ids[i];
-  app.drop = { ghost, rects, timer: 0 };
+  G.drop = { ghost, rects, timer: 0 };
   const ok = await playCards(ids);
   if (!ok) {
-    if (app.drop?.ghost === ghost) app.drop = null;
+    if (G.drop?.ghost === ghost) G.drop = null;
     drag.ghost = ghost;
     drag.ids = ids;
     snapBack();
@@ -1592,14 +1142,14 @@ async function dropOnPile() {
   }
   // safety net in case the play events never reach us; started only now, so the
   // color/target pickers can take as long as they like
-  if (app.drop?.ghost === ghost) app.drop.timer = setTimeout(endDrop, 2000);
+  if (G.drop?.ghost === ghost) G.drop.timer = setTimeout(endDrop, 2000);
 }
 
 function wireDrag() {
   const hand = $('#hand');
   hand.addEventListener('pointerdown', e => {
     const card = e.target.closest('.card');
-    if (!card || e.button !== 0 || drag.active || app.drop || app.peek) return;
+    if (!card || e.button !== 0 || drag.active || G.drop || G.peek) return;
     drag.el = card;
     drag.x0 = e.clientX;
     drag.y0 = e.clientY;
@@ -1617,8 +1167,8 @@ function wireDrag() {
   const finish = e => {
     if (!drag.el) return;
     if (!drag.active) { drag.el = null; return; }
-    app.justDragged = true;
-    setTimeout(() => { app.justDragged = false; }, 0);
+    G.justDragged = true;
+    setTimeout(() => { G.justDragged = false; }, 0);
     if (e.type === 'pointerup' && drag.over) dropOnPile();
     else snapBack();
   };
@@ -1642,59 +1192,6 @@ function wireDrag() {
   });
 }
 
-// Log lines are HTML, so names are escaped before they go into the template.
-function describe(ev) {
-  const actor = ev.player ?? ev.winner;
-  const p = { who: esc(nameOf(actor)), me: actor === me() };
-  switch (ev.type) {
-    case 'play':
-      return t('log.play', { ...p, card: esc(cardName(ev.card)), color: ev.card.color === 'wild' ? colorName(ev.color) : '' });
-    case 'draw':
-      return t('log.draw', { ...p, n: ev.count, reason: ev.reason === 'draw' ? '' : t(`log.reason.${ev.reason}`) });
-    case 'pass': return t('log.pass', p);
-    case 'skip': return t('log.skip', p);
-    case 'reverse': return t('log.reverse');
-    case 'uno': return t('log.uno', p);
-    case 'caught':
-      return t('log.caught', { by: esc(nameOf(ev.by)), byMe: ev.by === me(), who: esc(nameOf(ev.player)), whoMe: ev.player === me() });
-    case 'challenge':
-      return t('log.challenge', { ...p, target: esc(nameOf(ev.target)), targetMe: ev.target === me(), ok: ev.success });
-    case 'swap': return t('log.swap', { ...p, target: esc(nameOf(ev.target)) });
-    case 'rotate': return t('log.rotate');
-    case 'bonus': return t('log.bonus', { ...p, label: t(`bonus.${ev.kind}`), pts: ev.points });
-    case 'flip': return t('log.flip', { dark: ev.side === 'dark', color: colorName(ev.color) });
-    case 'jumpIn': return t('log.jumpIn', p);
-    case 'timeout': return t('log.timeout', p);
-    case 'reshuffle': return t('log.reshuffle');
-    case 'roundStart':
-      return t('log.roundStart', { n: ev.round, dealer: esc(nameOf(ev.dealer, false)), card: esc(cardName(ev.card)) });
-    case 'finished': return t('log.finished', { ...p, place: ev.place, pts: ev.points });
-    case 'roundOver':
-      if (ev.loser) return t('log.lastOne', { who: esc(nameOf(ev.loser)), me: ev.loser === me(), over: ev.gameOver });
-      return t('log.roundOver', { ...p, pts: ev.points, over: ev.gameOver });
-    case 'abandoned': return t('log.abandoned');
-    case 'leave': return t('log.leave');
-    default: return null;
-  }
-}
-
-function logEvent(ev, store = true) {
-  if (store) {
-    app.logEvents.push(ev);
-    if (app.logEvents.length > 200) app.logEvents.shift();
-  }
-  const html = describe(ev);
-  if (!html) return;
-  const list = $('#log-list');
-  const line = document.createElement('div');
-  line.className = 'log-line';
-  const dotColor = ev.type === 'play' ? (ev.card.color === 'wild' ? COLOR_HEX[ev.color] : COLOR_HEX[ev.card.color]) : null;
-  line.innerHTML = `${dotColor ? `<span class="dot" style="background:${dotColor}"></span>` : ''}${html}`;
-  list.appendChild(line);
-  while (list.children.length > 200) list.firstChild.remove();
-  list.scrollTop = list.scrollHeight;
-}
-
 // ================================================================
 // player input
 // ================================================================
@@ -1711,10 +1208,10 @@ function cantPlayReason(g, card) {
 
 // Multi-card play: tapping a card that has same-value twins selects it and lights up the
 // twins; tap twins to add them (the order picked is the order played, so the last one
-// sets the color), then "Play (n) cards". Tapping the first card again cancels.
+// sets the color), then "Play n cards". Tapping the first card again cancels.
 function renderSel() {
-  const sel = app.sel;
-  const hand = app.state?.game?.hand || [];
+  const sel = G.sel;
+  const hand = sh.state?.game?.hand || [];
   for (const el of $$('#hand .card')) {
     const id = Number(el.dataset.id);
     const pos = sel ? sel.ids.indexOf(id) : -1;
@@ -1722,12 +1219,14 @@ function renderSel() {
     if (pos >= 0) el.dataset.order = pos + 1;
     else delete el.dataset.order;
     el.classList.toggle('twin', Boolean(sel) && pos < 0 && hand.some(c => c.id === id && c.value === sel.value));
+    el.setAttribute('aria-pressed', String(pos >= 0));
   }
   $('#hand').classList.toggle('selecting', Boolean(sel));
+  $('.dock').classList.toggle('selecting', Boolean(sel));
   $('#btn-multi').classList.toggle('hidden', !sel);
   $('#btn-multi-cancel').classList.toggle('hidden', !sel);
-  if (sel) $('#btn-multi').textContent = t('multi.play', { n: sel.ids.length });
-  const g = app.state?.game;
+  if (sel) setLabel($('#btn-multi'), t('multi.play', { n: sel.ids.length }));
+  const g = sh.state?.game;
   if (g) {
     const myP = g.players.find(p => p.id === me());
     const myTurn = g.phase === 'play' && g.current === me();
@@ -1737,18 +1236,18 @@ function renderSel() {
 }
 
 function clearSel() {
-  if (!app.sel) return;
-  app.sel = null;
+  if (!G.sel) return;
+  G.sel = null;
   renderSel();
 }
 
 async function onCardClick(el) {
-  const g = app.state?.game;
+  const g = sh.state?.game;
   if (!g || g.phase !== 'play' || !g.hand) return;
   const id = Number(el.dataset.id);
   const card = g.hand.find(c => c.id === id);
   if (!card) return;
-  const sel = app.sel;
+  const sel = G.sel;
   if (sel && card.value === sel.value) {
     if (id === sel.ids[0]) return clearSel();
     const i = sel.ids.indexOf(id);
@@ -1757,7 +1256,7 @@ async function onCardClick(el) {
     sfx.pick();
     return renderSel();
   }
-  app.sel = null;
+  G.sel = null;
   const sameValue = c => g.settings.multiPlay && c.value === card.value;
   // a same-number card that can't lead can still ride along with one that can
   const first = g.playable.includes(id) ? card : g.hand.find(c => sameValue(c) && g.playable.includes(c.id));
@@ -1767,22 +1266,23 @@ async function onCardClick(el) {
     void el.offsetWidth;
     el.classList.add('nope');
     sfx.error();
-    toast(cantPlayReason(g, card), 'error', 1800);
+    sh.toast(cantPlayReason(g, card), 'error', 1800);
     return;
   }
-  if (app.busy) return;
+  if (G.busy) return;
   if (g.hand.some(c => sameValue(c) && c.id !== first.id)) {
-    app.sel = { value: first.value, ids: first.id === id ? [id] : [first.id, id] };
+    G.sel = { value: first.value, ids: first.id === id ? [id] : [first.id, id] };
+    sfx.pick();
     return renderSel();
   }
   await playCards([first.id]);
 }
 
 async function playCards(ids, extra = {}) {
-  const g = app.state?.game;
+  const g = sh.state?.game;
   const first = g?.hand?.find(c => c.id === ids[0]);
-  if (!first || app.busy) return false;
-  const opts = { cardIds: ids, uno: Boolean(extra.uno || app.unoArmed) };
+  if (!first || G.busy) return false;
+  const opts = { cardIds: ids, uno: Boolean(extra.uno || G.unoArmed) };
   if (first.color === 'wild') {
     const color = await pickColor(g.hand, ids, g.colors);
     if (!color) return false;
@@ -1794,172 +1294,176 @@ async function playCards(ids, extra = {}) {
     opts.target = target;
   }
   clearSel();
-  app.busy = true;
-  let ok = await act('play', opts, { quiet: err => err.code === 'pickColor' && err.params?.flip });
+  G.busy = true;
+  let ok = await sh.act('play', opts, { quiet: err => err.code === 'pickColor' && err.params?.flip });
   if (ok instanceof Error) {
     // the Flip turned up a wild: its color is ours to pick, from the new side
     const color = await pickColor([], [], ok.params.colors, true);
-    ok = color ? await act('play', { ...opts, flipColor: color }) : false;
+    ok = color ? await sh.act('play', { ...opts, flipColor: color }) : false;
   }
-  app.busy = false;
+  G.busy = false;
   // UNO! was pressed after this play had already gone out without it
-  const late = app.unoLate && !opts.uno;
-  app.unoLate = false;
-  if (ok) app.unoArmed = false;
-  if (ok && late) act('uno', {}, { quiet: () => true }); // harmless if it wasn't needed
+  const late = G.unoLate && !opts.uno;
+  G.unoLate = false;
+  if (ok) G.unoArmed = false;
+  if (ok && late) sh.act('uno', {}, { quiet: () => true }); // harmless if it wasn't needed
   return ok;
 }
 
 function pickColor(hand, played, colors, flip = false) {
   const counts = Object.fromEntries(colors.map(c => [c, 0]));
   for (const c of hand) if (!played.includes(c.id) && counts[c.color] !== undefined) counts[c.color]++;
-  $('#modal-color h2').textContent = t(flip ? 'modal.pickColorFlip' : 'modal.pickColor');
-  $('#modal-color .color-grid').innerHTML = colors.map(col => `<button data-color="${col}" class="cbtn ${col}">${esc(cap(colorName(col)))}${flip ? '' : `<span class="count">${esc(t('picker.inHand', { n: counts[col] }))}</span>`}</button>`).join('');
+  $('#color-title').textContent = t(flip ? 'modal.pickColorFlip' : 'modal.pickColor');
+  $('#modal-color .color-grid').innerHTML = colors.map(col => `
+    <button data-color="${col}" class="cbtn ${col}" type="button">
+      <b>${esc(cap(colorName(col)))}</b>${flip ? '' : `<small>${esc(t('picker.inHand', { n: counts[col] }))}</small>`}
+    </button>`).join('');
   return openPicker('color');
 }
 
 function pickTarget() {
-  const g = app.state.game;
+  const g = sh.state.game;
   $('#target-list').innerHTML = g.players.filter(p => p.id !== me() && !p.place).map(p => {
-    const m = member(p.id);
-    return `<button class="btn" data-target="${p.id}">${avatarHtml(m)}<span>${esc(m?.name ?? '?')}</span><span class="cnt">${esc(t('cards.count', { n: p.count }))}</span></button>`;
+    const m = sh.member(p.id);
+    return `<button class="btn" type="button" data-target="${p.id}">${avatarHtml(m)}<span class="nm">${esc(m?.name ?? '?')}</span><span class="cnt">${esc(t('cards.count', { n: p.count }))}</span></button>`;
   }).join('');
   return openPicker('target');
 }
 
+// A dialog that answers with a value, or with null when it is closed any other way.
 function openPicker(name) {
-  if (app.pickResolve) app.pickResolve(null);
-  openModal(name);
+  if (G.pickResolve) G.pickResolve(null);
+  sh.openModal(name);
   return new Promise(resolve => {
-    app.pickResolve = value => {
-      app.pickResolve = null;
-      closeModal(name);
+    G.pickResolve = value => {
+      G.pickResolve = null;
+      sh.closeModal(name);
       resolve(value);
     };
   });
 }
 
-// ================================================================
-// modals, results, scoreboard
-// ================================================================
-
-function openModal(name) { $(`#modal-${name}`).classList.remove('hidden'); }
-function closeModal(name) {
-  const el = $(`#modal-${name}`);
-  if (!el || el.classList.contains('hidden')) return;
-  el.classList.add('hidden');
-  if ((name === 'color' || name === 'target') && app.pickResolve) app.pickResolve(null);
+function onModalClose(name) {
+  if ((name === 'color' || name === 'target') && G.pickResolve) {
+    const resolve = G.pickResolve;
+    G.pickResolve = null;
+    resolve(null);
+  }
 }
-function closeAllModals() { for (const m of $$('.modal')) closeModal(m.id.replace('modal-', '')); }
-const isOpen = name => !$(`#modal-${name}`).classList.contains('hidden');
+
+// ================================================================
+// results and scoreboard
+// ================================================================
 
 function maybeShowResults(g, boot) {
   if (g.phase === 'play') {
-    if (app.resultsKey) { closeModal('results'); app.resultsKey = null; }
-    clearTimeout(app.resultsTimer);
+    if (G.resultsKey) { sh.closeModal('results'); G.resultsKey = null; }
+    clearTimeout(G.resultsTimer);
     return;
   }
   const key = `${g.id}:${g.round}:${g.phase}`;
-  if (app.resultsKey === key) {
-    if (isOpen('results')) renderResultsActions();
+  if (G.resultsKey === key) {
+    if (sh.isOpen('results') && G.resultsView === 'results') renderResultsActions();
     return;
   }
-  app.resultsKey = key;
-  clearTimeout(app.resultsTimer);
-  closeModal('color');
-  closeModal('target');
-  app.sel = null;
-  app.resultsTimer = setTimeout(() => showResults(!boot), boot ? 50 : 1500);
+  G.resultsKey = key;
+  clearTimeout(G.resultsTimer);
+  sh.closeModal('color');
+  sh.closeModal('target');
+  if (sh.isOpen('rotate')) skipRotate();
+  G.sel = null;
+  G.resultsTimer = setTimeout(() => showResults(!boot), boot ? 50 : 1500);
 }
 
 function scoreRows(ids, scores, target, extra = () => '') {
   const max = Math.max(1, target || Math.max(...ids.map(id => scores[id] || 0)));
   return ids.map(id => {
-    const m = member(id);
+    const m = sh.member(id);
     const sc = scores[id] || 0;
     return `<tr data-id="${id}">
-      <td><div class="who">${avatarHtml(m)}<span>${esc(m?.name ?? t('someone'))}${id === me() ? esc(t('res.youSuffix')) : ''}</span></div></td>
+      <td><div class="who">${avatarHtml(m, 'sm')}<span>${esc(m?.name ?? t('someone'))}${id === me() ? esc(t('res.youSuffix')) : ''}</span></div></td>
       ${extra(id)}
       <td class="num">${sc}<div class="score-bar"><i style="width:${Math.min(100, (sc / max) * 100)}%"></i></div></td>
     </tr>`;
   }).join('');
 }
 
+const bonusChips = list => (list || []).map(b => `<span class="bonus-chip">${ic(BONUS_ICON[b.kind] || 'sparkles')}+${b.points}</span>`).join('');
+
 function showResults(celebrate) {
-  const s = app.state;
+  const s = sh.state;
   const g = s?.game;
   if (!g || g.phase === 'play') return;
-  app.resultsView = 'results';
+  G.resultsView = 'results';
   const r = g.roundResult;
   const body = $('#results-body');
+  const shown = innerWidth < 480 ? 8 : 16;   // cards left in a hand, as mini cards
   if (!r) {
     body.innerHTML = `<p class="results-title">${esc(t('res.gameOverTitle'))}</p><p class="results-sub">${esc(t('res.notEnough'))}</p>`;
   } else {
     const ids = Object.keys(r.scores).sort((a, b) => r.scores[b] - r.scores[a]);
     const champ = ids[0];
     const target = g.settings.targetScore;
+    const won = r.gameOver ? champ === me() : r.winner === me();
     const title = r.gameOver
-      ? (champ === me() ? t('res.youWinGame') : t('res.winsGame', { name: nameOf(champ) }))
-      : (r.winner === me() ? t('res.youWonRound', { n: g.round }) : t('res.wonRound', { name: nameOf(r.winner), n: g.round }));
+      ? (won ? t('res.youWinGame') : t('res.winsGame', { name: sh.nameOf(champ) }))
+      : (won ? t('res.youWonRound', { n: g.round }) : t('res.wonRound', { name: sh.nameOf(r.winner), n: g.round }));
     const sub = r.gameOver
       ? t('res.final', { pts: r.scores[champ] }) + (target ? t('res.targetSuffix', { target }) : '')
-      : r.loser ? t('res.lastSub', { name: nameOf(r.loser), target }) : t('res.roundSub', { pts: r.points, target });
+      : r.loser ? t('res.lastSub', { name: sh.nameOf(r.loser), target }) : t('res.roundSub', { pts: r.points, target });
     const awarded = r.awarded || { [r.winner]: r.points };
     body.innerHTML = `
-      <p class="results-title">${esc(title)}</p>
+      <p class="results-title">${icon('trophy')}${esc(title)}</p>
       <p class="results-sub">${esc(sub)}</p>
       <table class="results-table"><tbody>
         ${scoreRows(ids, r.scores, target, id => {
           const left = r.hands[id] || [];
           const place = r.ranking ? r.ranking.indexOf(id) + 1 : 0;
           const cards = left.length
-            ? `<div class="left-cards">${left.slice(0, 16).map(c => createCard(c).outerHTML).join('')}${left.length > 16 ? `<small>+${left.length - 16}</small>` : ''}</div>`
-            : `<b>${esc(place ? t('seat.place', { n: place }) : t('res.out'))}</b>`;
+            ? `<div class="left-cards">${left.slice(0, shown).map(c => createCard(c).outerHTML).join('')}${left.length > shown ? `<small>+${left.length - shown}</small>` : ''}</div>`
+            : `<span class="out">${esc(place ? t('seat.place', { n: place }) : t('res.out'))}</span>`;
           const bonus = (r.bonuses?.[id] || []).reduce((sum, b) => sum + b.points, 0);
           const gained = (awarded[id] || 0) + bonus;
-          return `<td>${cards}${bonus ? `<div class="bonus-row">${bonusChips(r.bonuses[id])}</div>` : ''}</td><td class="num">${id in awarded || bonus ? `+${gained}` : ''}</td>`;
+          return `<td>${cards}${bonus ? `<div class="bonus-row">${bonusChips(r.bonuses[id])}</div>` : ''}</td><td class="num gain">${id in awarded || bonus ? `+${gained}` : ''}</td>`;
         })}
       </tbody></table>`;
     $$('#results-body tr').forEach(tr => tr.classList.toggle('winner', tr.dataset.id === r.winner));
-    if (celebrate && r.gameOver && champ === me()) vfx.confetti();
-    else if (celebrate && r.winner === me()) vfx.confetti(2000);
+    if (celebrate && (won || r.gameOver && champ === me())) vfx.confetti(r.gameOver ? 4000 : 2000);
   }
   renderResultsActions();
-  openModal('results');
+  sh.openModal('results');
 }
 
 function renderResultsActions() {
-  const g = app.state?.game;
+  const g = sh.state?.game;
   const box = $('#results-actions');
-  if (!g || app.resultsView !== 'results') return;
+  if (!g || G.resultsView !== 'results') return;
   const over = g.phase === 'gameOver';
-  let html = `<button class="btn ghost" data-close>${esc(t('res.viewTable'))}</button>`;
-  if (isHost()) {
+  let html = `<button class="btn ghost" type="button" data-close>${esc(t('res.viewTable'))}</button>`;
+  if (sh.isHost()) {
     html += over
-      ? `<button class="btn" data-host="lobby">${esc(t('res.lobby'))}</button><button class="btn primary" data-host="start">${esc(t('res.again'))}</button>`
-      : `<button class="btn primary" data-host="nextRound">${esc(t('res.next'))}</button>`;
+      ? `<button class="btn" type="button" data-host="lobby">${esc(t('res.lobby'))}</button><button class="btn primary" type="button" data-host="start">${esc(t('res.again'))}</button>`
+      : `<button class="btn primary" type="button" data-host="nextRound">${esc(t('res.next'))}</button>`;
   } else {
-    const name = member(app.state.hostId)?.name || t('theHost');
-    html += `<p class="muted small" style="width:100%">${esc(t(over ? 'res.waitNew' : 'res.waitNext', { name }))}</p>`;
+    html += `<p class="muted small" style="width:100%;margin:0">${esc(t(over ? 'res.waitNew' : 'res.waitNext', { name: sh.hostName() }))}</p>`;
   }
   box.innerHTML = html;
 }
 
 function showScoreboard() {
-  const g = app.state?.game;
+  const g = sh.state?.game;
   if (!g) return;
-  app.resultsView = 'scores';
-  const scoreOf = id => g.players.find(p => p.id === id).score;
-  const ids = g.players.map(p => p.id).sort((a, b) => scoreOf(b) - scoreOf(a));
+  G.resultsView = 'scores';
+  const players = g.players.slice().sort((a, b) => b.score - a.score);
   const scores = Object.fromEntries(g.players.map(p => [p.id, p.score]));
   const target = g.settings.targetScore;
   $('#results-body').innerHTML = `
-    <p class="results-title">${esc(t('sb.title'))}</p>
+    <p class="results-title">${icon('trophy')}${esc(t('menu.scores'))}</p>
     <p class="results-sub">${esc(target ? t('sb.subTarget', { n: g.round, target }) : t('sb.subSingle', { n: g.round }))}</p>
-    <table class="results-table"><tbody>${scoreRows(ids, scores, target, id => `<td class="num muted">${esc(t('cards.count', { n: g.players.find(p => p.id === id).count }))}</td>`)}</tbody></table>
+    <table class="results-table"><tbody>${scoreRows(players.map(p => p.id), scores, target, p => `<td class="num muted">${esc(t('cards.count', { n: g.players.find(x => x.id === p).count }))}</td>`)}</tbody></table>
     ${rulesSummary(g.settings)}`;
-  $('#results-actions').innerHTML = `<button class="btn primary" data-close>${esc(t('modal.close'))}</button>`;
-  openModal('results');
+  $('#results-actions').innerHTML = `<button class="btn primary" type="button" data-close>${esc(t('modal.close'))}</button>`;
+  sh.openModal('results');
 }
 
 function rulesSummary(st) {
@@ -1968,367 +1472,210 @@ function rulesSummary(st) {
     .map(s => t(`set.${s.key}`));
   const text = t('sb.rules', { list: on.length ? on.join(', ') : t('sb.classic'), n: st.unoPenalty })
     + (st.turnTimer ? t('sb.timer', { n: st.turnTimer }) : '');
-  return `<p class="muted small" style="margin-top:14px">${esc(text)}</p>`;
+  return `<p class="rules-summary">${esc(text)}</p>`;
 }
 
 // ================================================================
-// chat & reactions
+// phones held upright
 // ================================================================
+// Upright, a phone squeezes the table and puts your cards right under the buttons. Once per
+// tab, a game in portrait suggests turning it; Android can lock it sideways (in fullscreen),
+// elsewhere the hint goes away as soon as the phone is turned. It's remembered as soon as
+// it's shown: a page reloaded while it's up doesn't get it again over the game. Whoever
+// answers "keep it upright" is never asked again on this device.
+let rotateShown = false;
+try { rotateShown = sessionStorage.getItem('uno.rotateSkip') === '1' || localStorage.getItem('uno.upright') === '1'; } catch { /* ignore */ }
 
-function chatText(m) {
-  return m.system && m.code ? t(`sys.${m.code}`, m.params || {}) : m.text;
+// (the shell calls this while it is still being built, before `sh` exists)
+function updateRotateHint(on = false) {
+  $('#modal-rotate [data-rotate="lock"]').classList.toggle('hidden', !screen.orientation?.lock);
+  if (!sh) return;
+  const show = Boolean(on) && touchScreen.matches && portrait.matches && !rotateShown && !sh.modalOpen();
+  if (show) {
+    rotateShown = true;
+    try { sessionStorage.setItem('uno.rotateSkip', '1'); } catch { /* ignore */ }
+    sh.openModal('rotate');
+  } else if (sh.isOpen('rotate')) skipRotate();
 }
 
-function chatEl(m) {
-  const div = document.createElement('div');
-  const mine = m.from && m.from === app.session?.id;
-  if (m.system) {
-    div.className = 'msg system';
-    div.textContent = chatText(m);
-  } else {
-    div.className = `msg${mine ? ' me' : ''}`;
-    div.innerHTML = `<span class="bubble-text"><b style="color:${safeColor(m.color)}">${esc(m.name)}</b>${esc(m.text)}</span>`;
-  }
-  return div;
-}
-
-function addChat(m, live) {
-  app.chatMsgs.push(m);
-  if (app.chatMsgs.length > 150) app.chatMsgs.shift();
-  const list = $('#chat-list');
-  list.appendChild(chatEl(m));
-  while (list.children.length > 150) list.firstChild.remove();
-  list.scrollTop = list.scrollHeight;
-  if (!live || m.system) return;
-  const mine = m.from === app.session?.id;
-  if (!(app.drawerOpen && app.drawerTab === 'chat')) {
-    app.unread++;
-    updateBadge();
-  }
-  if (!mine) {
-    sfx.chat();
-    const short = m.text.length > 28 ? `${m.text.slice(0, 27)}…` : m.text;
-    bubble(anchorFor(m.from), short);
+async function lockLandscape() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+    await screen.orientation.lock('landscape');
+  } catch {
+    sh.toast(t('rotate.manual'), 'info', 3500);
   }
 }
 
-function showReaction(from, emoji) {
-  bubble(anchorFor(from), emoji, 'emoji');
-}
-
-function updateBadge() {
-  for (const b of $$('.chat-btn .badge')) {
-    b.textContent = app.unread > 9 ? '9+' : String(app.unread);
-    b.classList.toggle('hidden', app.unread === 0);
-  }
-}
-
-function toggleDrawer(open = !app.drawerOpen) {
-  app.drawerOpen = open;
-  $('#drawer').classList.toggle('open', open);
-  if (open && app.drawerTab === 'chat') {
-    app.unread = 0;
-    updateBadge();
-    if (matchMedia('(pointer: fine)').matches) setTimeout(() => $('#chat-input').focus(), 250);
-  }
-}
-
-function setDrawerTab(tab) {
-  app.drawerTab = tab;
-  for (const el of $$('.drawer .tab')) el.classList.toggle('active', el.dataset.tab === tab);
-  $('#chat-list').classList.toggle('hidden', tab !== 'chat');
-  $('#log-list').classList.toggle('hidden', tab !== 'log');
-  $('#chat-form').classList.toggle('hidden', tab !== 'chat');
-  $('#reactions').classList.toggle('hidden', tab !== 'chat');
-  if (tab === 'chat') { app.unread = 0; updateBadge(); }
-  const list = tab === 'chat' ? $('#chat-list') : $('#log-list');
-  list.scrollTop = list.scrollHeight;
+function skipRotate() {
+  sh.closeModal('rotate');
 }
 
 // ================================================================
-// language switching: redraw everything that was built from text
+// language, screens, keyboard
 // ================================================================
 
+// Everything drawn from words is drawn again, quietly (no replayed sounds or animations).
 function relabel() {
-  labelSettingsForm();
-  updateFxButton();
-  updateMuteButtons();
-  renderRoomList();
-  renderAddresses($('#home-addresses'));
-
-  const chat = $('#chat-list');
-  chat.innerHTML = '';
-  for (const m of app.chatMsgs) chat.appendChild(chatEl(m));
-  chat.scrollTop = chat.scrollHeight;
-
-  $('#log-list').innerHTML = '';
-  for (const ev of app.logEvents) logEvent(ev, false);
-
-  // force the keyed renderers to rebuild
-  app.lobbySig = '';
-  $('#opponents').innerHTML = '';
-  boardSig = '';
-  stripSig = '';
-  infoSig = '';
-  drawSig = '';
-  discardSig = '';
+  G.sig = {};
+  G.seats.clear();
+  $('#seats').innerHTML = '';
   $('#hand').innerHTML = '';
-  if (app.state) {
-    const wasBooting = app.booting;
-    app.booting = true; // re-render quietly, no replayed sounds/animations
-    render(app.state);
-    app.booting = wasBooting;
-    if (isOpen('results')) (app.resultsView === 'scores' ? showScoreboard() : showResults(false));
+  for (const ev of G.logEvents) logEvent(ev, false);
+  const s = sh.state;
+  if (s?.game) {
+    const wasBooting = sh.app.booting;
+    sh.app.booting = true;
+    renderState(s);
+    sh.app.booting = wasBooting;
   }
-  document.title = t('title.page');
+  if (sh.isOpen('results')) {
+    if (G.resultsView === 'scores') showScoreboard();
+    else showResults(false);
+  }
+}
+
+function onScreen(name) {
+  if (name !== 'game') updateRotateHint(false);
+  else if (sh.state?.game?.phase === 'play') updateRotateHint(true);
+  requestAnimationFrame(layoutHand);
+}
+
+function onEscape() {
+  if (backsPop) { closeBacks(); return true; }
+  if (G.sel) { clearSel(); return true; }
+  return false;
+}
+
+function onKey(e) {
+  const g = sh.state?.game;
+  if (!g) return;
+  switch (e.key.toLowerCase()) {
+    case 'd': if (g.canDraw) askDraw($('#btn-draw'), false); break;
+    case 'p': if (g.canPass) sh.act('pass'); break;
+    case 'u': pressUno(); break;
+    case 'c': if (g.canChallenge) sh.act('challenge'); break;
+    case 's': cycleSort(); break;
+    default: break;
+  }
+}
+
+function cycleSort() {
+  if (!sh.state?.game?.hand?.length) return;
+  G.sortMode = SORT_MODES[(SORT_MODES.indexOf(G.sortMode) + 1) % SORT_MODES.length];
+  store.set('uno.sort', G.sortMode);
+  sfx.pick();
+  const g = sh.state.game;
+  renderHand(g, g.current === me() && g.phase === 'play');
+}
+
+function onSettingsFilled(settings) {
+  const form = $('#settings-form');
+  // challenge and stacking contradict each other; the draw-color challenge is Flip only
+  form.elements.challenge.closest('.setting').classList.toggle('off', Boolean(settings.stacking));
+  form.elements.challengeColor.closest('.setting').classList.toggle('hidden', !settings.flip);
 }
 
 // ================================================================
 // wiring
 // ================================================================
 
-const confirmTaps = new WeakMap();
-function confirmTap(btn, prompt) {
-  const pending = confirmTaps.get(btn);
-  if (pending) {
-    clearTimeout(pending.timer);
-    confirmTaps.delete(btn);
-    btn.textContent = pending.original;
-    return true;
+function askDraw(btn, ask = true) {
+  const game = sh.state?.game;
+  if (!game?.canDraw) return;
+  // on a phone it's easy to hit Draw while meaning to play a card
+  if (ask && touchScreen.matches && game.playable.length && !game.pending.count) {
+    clearTimeout(G.drawAsk);
+    if (!confirmTap(btn, t('confirm.draw'))) {
+      G.drawAsk = setTimeout(() => { G.drawAsk = 0; }, 3000);
+      return;
+    }
   }
-  const original = btn.textContent;
-  btn.textContent = prompt;
-  confirmTaps.set(btn, { original, timer: setTimeout(() => { btn.textContent = original; confirmTaps.delete(btn); }, 3000) });
-  return false;
-}
-
-function updateFxButton() {
-  $('#btn-fx').textContent = t('menu.fx', { on: !vfx.motion.reduced });
-}
-
-function updateMuteButtons() {
-  for (const b of $$('.mute-btn')) {
-    b.textContent = b.classList.contains('icon') ? (isMuted() ? '🔇' : '🔊') : t('menu.sound', { on: !isMuted() });
-  }
-}
-
-async function leaveRoom() {
-  await act('leave');
-  leaveToHome(t('toast.left'));
+  sh.act('draw');
 }
 
 function wire() {
-  applyStatic();
-  buildSettingsForm();
-  $('#reactions').innerHTML = REACTIONS.map(e => `<button type="button" data-react="${e}">${e}</button>`).join('');
-  updateMuteButtons();
-  updateFxButton();
-  onLangChange(relabel);
-
-  const nameInput = $('#name-input');
-  nameInput.value = store.get('name', '');
-  nameInput.addEventListener('change', () => store.set('name', nameInput.value.trim()));
-  $('#btn-create').addEventListener('click', createRoom);
-  $('#join-form').addEventListener('submit', e => { e.preventDefault(); joinRoom($('#code-input').value); });
-  $('#code-input').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
-  nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') ($('#code-input').value.length === 4 ? joinRoom($('#code-input').value) : createRoom()); });
-
-  $('#room-list').addEventListener('click', e => {
-    const join = e.target.closest('[data-join]');
-    if (join) return joinRoom(join.dataset.join);
-    if (e.target.closest('[data-rejoin]')) {
-      const last = store.get('last', null);
-      if (last) enterRoom(last);
-    }
-  });
-
-  $('#btn-add-bot').addEventListener('click', () => act('addBot'));
-  $('#btn-start').addEventListener('click', () => act('start'));
-  $('#lobby-players').addEventListener('click', e => {
-    const k = e.target.closest('[data-kick]');
-    if (k && confirmTap(k, t('confirm.sure'))) act('kick', { target: k.dataset.kick });
-  });
-
+  // the color and the direction of play sit in the top bar, next to the room and the round
+  $('.tb-code', $('#screen-game')).insertAdjacentHTML('afterend', '<span class="tb-break" aria-hidden="true"></span><span id="g-now" class="tb-now"></span>');
+  $('#btn-multi-cancel').innerHTML = icon('close');
   wireDrag();
   $('#hand').addEventListener('click', e => {
-    if (app.justDragged) return;
+    if (G.justDragged) return;
     const card = e.target.closest('.card');
-    if (card && app.peek) togglePeek(); // tap a card to turn the hand back
+    if (card && G.peek) togglePeek(); // tap a card to turn the hand back
     else if (card) onCardClick(card);
   });
   $('#hand').addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('card')) {
       e.preventDefault();
-      if (app.peek) togglePeek();
+      if (G.peek) togglePeek();
       else onCardClick(e.target);
     }
   });
-  $('#draw-pile').addEventListener('click', () => { if (app.state?.game?.canDraw) act('draw'); });
-  $('#btn-draw').addEventListener('click', e => {
-    const g = app.state?.game;
-    if (touchScreen.matches && g?.playable.length && !g.pending.count && !confirmTap(e.currentTarget, t('confirm.draw'))) return;
-    act('draw');
-  });
-  $('#btn-pass').addEventListener('click', () => act('pass'));
-  $('#btn-challenge').addEventListener('click', () => act('challenge'));
-  $('#btn-uno').addEventListener('click', pressUno);
-  $('#btn-multi').addEventListener('click', () => { if (app.sel) playCards(app.sel.ids.slice()); });
-  $('#btn-multi-cancel').addEventListener('click', clearSel);
   $('#btn-peek').addEventListener('click', togglePeek);
-  $('#btn-sort').addEventListener('click', () => {
-    app.sortMode = SORT_MODES[(SORT_MODES.indexOf(app.sortMode) + 1) % SORT_MODES.length];
-    store.set('sort', app.sortMode);
-    if (app.state?.game) {
-      const g = app.state.game;
-      renderHand(g, g.current === me() && g.phase === 'play');
-      $('#btn-sort').textContent = t(`sort.${app.sortMode}`);
-    }
-  });
-  $('#opponents').addEventListener('click', e => {
+  $('#btn-sort').addEventListener('click', cycleSort);
+  $('#draw-pile').addEventListener('click', () => { if (sh.state?.game?.canDraw) sh.act('draw'); });
+  $('#btn-draw').addEventListener('click', e => askDraw(e.currentTarget));
+  $('#btn-pass').addEventListener('click', () => sh.act('pass'));
+  $('#btn-next').addEventListener('click', () => { const g = sh.state?.game; if (g) sh.act(g.phase === 'gameOver' ? 'start' : 'nextRound'); });
+  $('#btn-challenge').addEventListener('click', () => sh.act('challenge'));
+  $('#btn-uno').addEventListener('click', pressUno);
+  $('#btn-multi').addEventListener('click', () => { if (G.sel) playCards(G.sel.ids.slice()); });
+  $('#btn-multi-cancel').addEventListener('click', clearSel);
+
+  $('#seats').addEventListener('click', e => {
     const c = e.target.closest('[data-catch]');
-    if (c) { act('catch', { target: c.dataset.catch }); return; }
+    if (c) return sh.act('catch', { target: c.dataset.catch });
     const seat = e.target.closest('.seat');
     if (seat) toggleBacks(seat);
+  });
+  $('#seats').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const b = e.target.closest('.backs');
+    if (b) { e.preventDefault(); toggleBacks($(`#seats > .seat[data-id="${b.dataset.backs}"]`)); }
   });
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.seat, .backs-pop')) closeBacks(); });
 
   $('#modal-color').addEventListener('click', e => {
     const b = e.target.closest('[data-color]');
-    if (b && app.pickResolve) app.pickResolve(b.dataset.color);
+    if (b && G.pickResolve) G.pickResolve(b.dataset.color);
   });
   $('#modal-target').addEventListener('click', e => {
     const b = e.target.closest('[data-target]');
-    if (b && app.pickResolve) app.pickResolve(b.dataset.target);
+    if (b && G.pickResolve) G.pickResolve(b.dataset.target);
   });
-  $('#results-actions').addEventListener('click', e => {
-    const b = e.target.closest('[data-host]');
-    if (b) act(b.dataset.host);
-  });
-
-  // modal close: buttons and backdrop
-  document.addEventListener('click', e => {
-    const closer = e.target.closest('[data-close]');
-    const modal = e.target.classList?.contains('modal') ? e.target : closer?.closest('.modal');
-    if (modal && (closer || e.target === modal)) closeModal(modal.id.replace('modal-', ''));
-  });
-
-  // copy buttons
-  document.addEventListener('click', e => {
-    const c = e.target.closest('[data-copy]');
-    if (c) copyText(c.dataset.copy);
-  });
-
-  // generic actions
-  document.addEventListener('click', e => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    switch (btn.dataset.action) {
-      case 'leave':
-        if (app.state?.game && app.state.game.phase === 'play' && !confirmTap(btn, t('confirm.leave'))) return;
-        closeAllModals();
-        leaveRoom();
-        break;
-      case 'lang':
-        setLang(getLang() === 'fr' ? 'en' : 'fr');
-        toast(t('toast.lang'), 'good', 1500);
-        break;
-      case 'rules': closeModal('menu'); openModal('rules'); break;
-      case 'mute': setMuted(!isMuted()); updateMuteButtons(); if (!isMuted()) sfx.turn(); break;
-      case 'chat': toggleDrawer(); break;
-      case 'rotate-lock': lockLandscape(); break;
-      case 'rotate-skip': skipRotate(); break;
-      case 'voice': if (voice.on) voice.leave(); else voice.join(); break;
-      case 'mic': voice.toggleMute(); break;
-      case 'scores': showScoreboard(); break;
-      case 'menu':
-        $('#btn-end-game').classList.toggle('hidden', !isHost());
-        openModal('menu');
-        break;
-      case 'fx':
-        vfx.setEffects(vfx.motion.reduced);
-        updateFxButton();
-        toast(t(vfx.motion.reduced ? 'toast.fxOff' : 'toast.fxOn'), 'good', 1600);
-        break;
-      case 'fullscreen':
-        if (document.fullscreenElement) document.exitFullscreen?.();
-        else document.documentElement.requestFullscreen?.().catch(() => toast(t('toast.fullscreenNA'), 'error'));
-        closeModal('menu');
-        break;
-      case 'end-game':
-        if (!confirmTap(btn, t('confirm.end'))) return;
-        closeModal('menu');
-        act('lobby');
-        break;
-      default: break;
-    }
-  });
-
-  $$('.drawer .tab').forEach(el => el.addEventListener('click', () => setDrawerTab(el.dataset.tab)));
-  $('#chat-form').addEventListener('submit', e => {
-    e.preventDefault();
-    const input = $('#chat-input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    act('chat', { text });
-  });
-  $('#reactions').addEventListener('click', e => {
-    const b = e.target.closest('[data-react]');
-    if (b) act('react', { emoji: b.dataset.react });
-  });
-
-  // keyboard shortcuts
-  document.addEventListener('keydown', e => {
-    if (e.target.matches('input, textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') {
-      const open = $$('.modal').find(m => !m.classList.contains('hidden'));
-      if (open) closeModal(open.id.replace('modal-', ''));
-      else if (app.sel) clearSel();
-      else if (app.drawerOpen) toggleDrawer(false);
-      return;
-    }
-    const k = e.key.toLowerCase();
-    if (k === 'v' && voice.on) { voice.toggleMute(); return; }
-    const g = app.state?.game;
-    if (!g) return;
-    if (k === 'd' && g.canDraw) act('draw');
-    else if (k === 'p' && g.canPass) act('pass');
-    else if (k === 'u') pressUno();
-    else if (k === 'c' && g.canChallenge) act('challenge');
-    else if (k === 't') toggleDrawer();
-    else if (k === 's') $('#btn-sort').click();
-  });
+  for (const b of $$('#modal-rotate [data-rotate]')) {
+    b.addEventListener('click', () => {
+      if (b.dataset.rotate === 'lock') return lockLandscape();
+      try { localStorage.setItem('uno.upright', '1'); } catch { /* ignore */ }
+      skipRotate();
+    });
+  }
 
   window.addEventListener('resize', layoutHand);
-  document.addEventListener('visibilitychange', () => {
-    keepAwake(document.body.dataset.screen === 'game');
-    if (!document.hidden) document.title = t('title.page');
-  });
-  // Phones kill background connections: reconnect when we come back.
-  window.addEventListener('pageshow', () => {
-    if (app.session && !usePolling && (!app.es || app.es.readyState === EventSource.CLOSED)) connect();
-  });
+  // a mat that changed shape (window, keyboard, rotation) seats everyone again
+  new ResizeObserver(() => { if (sh?.state?.game) renderSeats(sh.state, sh.state.game); }).observe($('#mat'));
+  portrait.addEventListener?.('change', () => updateRotateHint(document.body.dataset.screen === 'game' && sh.state?.game?.phase === 'play'));
 }
 
-function boot() {
-  wire();
-  loadInfo();
-  const params = new URLSearchParams(location.search);
-  const roomParam = (params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-  const tabSession = loadTabSession();
-  if (tabSession && (!roomParam || roomParam === tabSession.code)) {
-    showScreen('home');
-    app.session = tabSession;
-    recheck();
-    return;
-  }
-  showScreen('home');
-  if (roomParam) {
-    $('#code-input').value = roomParam;
-    const name = $('#name-input');
-    if (name.value) toast(t('toast.pressJoin', { code: roomParam }), 'info', 3000);
-    else { name.focus(); toast(t('toast.enterNameJoin', { code: roomParam }), 'info', 3500); }
-  }
-}
+// ================================================================
+// go
+// ================================================================
 
-boot();
+// The shell moves the board out of its template first, so its buttons exist to be wired.
+sh = createShell({
+  game: 'uno',
+  title: 'title.page',
+  settings: SETTINGS_UI,
+  hasEffects: true,
+  menuExtras: [{ icon: 'trophy', label: () => t('menu.scores'), show: s => Boolean(s?.game), run: showScoreboard }],
+  onState: renderState,
+  onScreen,
+  onRelabel: relabel,
+  onSettingsFilled,
+  onModalClose,
+  onEscape,
+  onKey,
+  anchorFor,
+});
+wire();

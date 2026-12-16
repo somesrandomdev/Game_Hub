@@ -25,10 +25,10 @@ export function cardName(card) {
 
 function centerSymbol(card) {
   switch (card.value) {
-    case 'skip': return `<span class="sym icon">${SKIP_SVG}</span>`;
-    case 'reverse': return `<span class="sym icon">${REVERSE_SVG}</span>`;
-    case 'skipAll': return `<span class="sym icon">${SKIP_ALL_SVG}</span>`;
-    case 'flip': return `<span class="sym icon">${FLIP_SVG}</span>`;
+    case 'skip': return `<span class="sym ci">${SKIP_SVG}</span>`;
+    case 'reverse': return `<span class="sym ci">${REVERSE_SVG}</span>`;
+    case 'skipAll': return `<span class="sym ci">${SKIP_ALL_SVG}</span>`;
+    case 'flip': return `<span class="sym ci">${FLIP_SVG}</span>`;
     case 'wild': return '';
     default: {
       if (PLUS[card.value]) return `<span class="sym plus">${PLUS[card.value]}</span>`;
@@ -40,10 +40,10 @@ function centerSymbol(card) {
 
 function cornerSymbol(card) {
   switch (card.value) {
-    case 'skip': return `<i class="icon">${SKIP_SVG}</i>`;
-    case 'reverse': return `<i class="icon">${REVERSE_SVG}</i>`;
-    case 'skipAll': return `<i class="icon">${SKIP_ALL_SVG}</i>`;
-    case 'flip': return `<i class="icon">${FLIP_SVG}</i>`;
+    case 'skip': return `<i class="ci">${SKIP_SVG}</i>`;
+    case 'reverse': return `<i class="ci">${REVERSE_SVG}</i>`;
+    case 'skipAll': return `<i class="ci">${SKIP_ALL_SVG}</i>`;
+    case 'flip': return `<i class="ci">${FLIP_SVG}</i>`;
     case 'wild': return 'W';
     default: return PLUS[card.value] || card.value;
   }

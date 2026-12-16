@@ -15,7 +15,10 @@ Browser Monopoly for 2–8 players on the same Wi-Fi or hotspot, one of the [Gam
 - **Bots** that buy, bid, build, mortgage and propose trades; **autopilot** for anyone who disconnects
 - Board names follow the language: Atlantic City in English, Paris in French 🌐
 - Voice chat, chat, emoji reactions, game log, generated sounds, walking tokens and rolling dice
-- Works on phones: the board fills the width, everything else scrolls below. Tap any square for its title deed
+- **In the middle of the board**: whose turn it is, the dice, what to do, and the buttons (roll, buy, end a turn…). A line of advice says what the choice in front of you means
+- Works on phones: the board fills the width, the advice sits in a line under it (all of it, never cut short), then everyone's money and your properties scroll below. Held sideways, the advice goes on top of the players. Tap any square for its title deed
+- **Who can join** is the host's choice, as everywhere on Game Night: anyone, with a 4-digit code, or ask first. See the [main README](../README.md)
+- **English & French** 🌐: each player picks their own language (French browsers get it automatically)
 - Keyboard: `R`/`Space` roll · `B` buy · `A` auction · `E` end turn · `T` chat · `V` mute mic · `Esc` close
 
 ## Project layout

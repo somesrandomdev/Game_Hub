@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4ecdc">
+  <meta name="theme-color" content="#0c0f26">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Game Night</title>
@@ -12,63 +12,66 @@
   <link rel="stylesheet" href="hub.css">
 </head>
 <body>
-  <main class="hub">
-    <button class="btn ghost sm lang-btn home-lang" data-action="lang"></button>
+  <header class="home-top">
+    <button class="btn ghost sm lang-btn" data-action="lang" type="button"></button>
+  </header>
 
+  <main class="hub">
     <header class="hub-head">
       <div class="dice" aria-hidden="true"><i class="die d1"></i><i class="die d2"></i></div>
-      <h1 class="hub-logo">Game<span>night</span></h1>
-      <p class="tagline" data-t="tagline"></p>
+      <h1 class="hub-logo" aria-label="Game Night">Game<span>night</span></h1>
+      <p class="tagline" data-i18n="tagline"></p>
     </header>
 
-    <section class="games" id="games">
-      <a class="game-card uno" href="/uno/">
-        <div class="art" aria-hidden="true"><i class="uc r"></i><i class="uc y"></i><i class="uc g"></i><i class="uc b"></i></div>
+    <section class="games" aria-labelledby="games-title">
+      <h2 id="games-title" class="sr-only" data-i18n="games.pick"></h2>
+      <a class="game-card uno" href="/uno/" data-game="uno">
+        <div class="art" aria-hidden="true"><div class="art-in"><i class="uc r"></i><i class="uc y"></i><i class="uc g"></i><i class="uc b"></i></div></div>
         <div class="info">
-          <h2>UNO</h2>
-          <p data-t="uno.desc"></p>
-          <div class="chips"><span class="chip" data-t="uno.players"></span><span class="chip" data-t="uno.time"></span></div>
+          <div class="card-top"><h3>UNO</h3><span class="go" aria-hidden="true" data-icon="chevron-right"></span></div>
+          <p data-i18n="uno.desc"></p>
+          <div class="chips"><span class="chip" data-i18n="uno.players"></span><span class="chip" data-i18n="uno.time"></span><span class="chip live hidden"></span></div>
         </div>
-        <span class="go" aria-hidden="true">→</span>
       </a>
-      <a class="game-card mono" href="/monopoly/">
+      <a class="game-card mono" href="/monopoly/" data-game="monopoly">
         <div class="art" aria-hidden="true">
-          <div class="mini-board"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><b>$</b></div>
+          <div class="art-in"><div class="mini-board"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><b>$</b></div></div>
         </div>
         <div class="info">
-          <h2>Monopoly</h2>
-          <p data-t="mono.desc"></p>
-          <div class="chips"><span class="chip" data-t="mono.players"></span><span class="chip" data-t="mono.time"></span></div>
+          <div class="card-top"><h3>Monopoly</h3><span class="go" aria-hidden="true" data-icon="chevron-right"></span></div>
+          <p data-i18n="mono.desc"></p>
+          <div class="chips"><span class="chip" data-i18n="mono.players"></span><span class="chip" data-i18n="mono.time"></span><span class="chip live hidden"></span></div>
         </div>
-        <span class="go" aria-hidden="true">→</span>
       </a>
-      <a class="game-card ludo" href="/ludo/">
+      <a class="game-card ludo" href="/ludo/" data-game="ludo">
         <div class="art" aria-hidden="true">
-          <div class="mini-ludo"><i class="q r"></i><i class="q g"></i><i class="q y"></i><i class="q b"></i><b></b></div>
+          <div class="art-in"><div class="mini-ludo"><i class="q r"></i><i class="q g"></i><i class="q y"></i><i class="q b"></i><b></b></div></div>
         </div>
         <div class="info">
-          <h2>Ludo</h2>
-          <p data-t="ludo.desc"></p>
-          <div class="chips"><span class="chip" data-t="ludo.players"></span><span class="chip" data-t="ludo.time"></span></div>
+          <div class="card-top"><h3>Ludo</h3><span class="go" aria-hidden="true" data-icon="chevron-right"></span></div>
+          <p data-i18n="ludo.desc"></p>
+          <div class="chips"><span class="chip" data-i18n="ludo.players"></span><span class="chip" data-i18n="ludo.time"></span><span class="chip live hidden"></span></div>
         </div>
-        <span class="go" aria-hidden="true">→</span>
       </a>
     </section>
 
-    <section class="panel home-panel">
-      <h3 data-t="join.title"></h3>
-      <form id="join-form" class="join-row">
-        <input id="code-input" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
-        <button class="btn" type="submit" data-t="join.go"></button>
-      </form>
-      <div id="room-list" class="room-list"></div>
-    </section>
+    <div class="hub-cols">
+      <section class="panel">
+        <h2 class="panel-title" data-i18n="join.title"></h2>
+        <form id="join-form" class="join-row" novalidate>
+          <input id="code-input" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" data-i18n-aria="home.code">
+          <button class="btn" type="submit" data-i18n="home.join"></button>
+        </form>
+        <div id="room-list" class="room-list"></div>
+        <p class="muted small join-note" data-i18n="join.note"></p>
+      </section>
 
-    <section class="panel home-panel subtle">
-      <h3 data-t="friends"></h3>
-      <div id="addresses" class="addresses"><span class="muted" data-t="lookingUp"></span></div>
-      <div id="hub-qr" class="qr hidden"><div class="qr-img"></div><p class="muted small" data-t="scan"></p></div>
-    </section>
+      <section class="panel">
+        <h2 class="panel-title" data-i18n="home.friendsFrom"></h2>
+        <div id="addresses" class="addresses"><span class="muted small" data-i18n="home.lookingUp"></span></div>
+        <div id="hub-qr" class="qr hidden"><div class="qr-img"></div><p class="muted small" data-i18n="scan"></p></div>
+      </section>
+    </div>
   </main>
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <script type="module" src="hub.js"></script>

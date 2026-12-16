@@ -362,6 +362,7 @@ test('trades swap property, cash and cards, with mortgage interest', () => {
   g.p.b.jailCards.push('chance');
   throwsCode(() => g.proposeTrade('a', { to: 'b', give: { props: [39] } }), 'badTrade');
   throwsCode(() => g.proposeTrade('a', { to: 'a', give: { cash: 1 } }), 'tradeSelf');
+  for (const to of ['__proto__', 'constructor', 'toString']) throwsCode(() => g.proposeTrade('a', { to, give: { cash: 1 } }), 'noSuchPlayer');
   g.proposeTrade('a', { to: 'b', give: { props: [1], cash: 100 }, take: { props: [39], cards: 1 } });
   throwsCode(() => g.proposeTrade('b', { to: 'a', give: { cash: 1 } }), 'tradeBusy');
   throwsCode(() => g.respondTrade('a', true), 'noTrade');

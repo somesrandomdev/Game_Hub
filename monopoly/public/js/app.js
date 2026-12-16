@@ -1,1144 +1,1024 @@
-import { t, has, getLang, setLang, applyStatic, onLangChange, money, sqName } from './i18n.js';
-import { sfx, isMuted, setMuted } from './sound.js';
-import { toast, bubble, vibrate } from '/shared/fx.js';
-import { qrSvg } from '/shared/qr.js';
-import { createVoice } from '/shared/voice.js';
+// Monopoly Night: the board. Everything around it (the home and lobby screens, the chat, the
+// menu, who may join, the connection) is the shared shell's; this file prints the board, moves
+// the tokens and turns what the server says into dice, cards and deals.
 
-// ================================================================
-// helpers
-// ================================================================
+import { sfx } from '/shared/sound.js';
+import { bubble, vibrate, motion } from '/shared/fx.js';
+import * as vfx from '/shared/vfx.js';
+import { icon, svgIcon } from '/shared/icons.js';
+import { $, $$, esc, avatarHtml, store, sleep } from '/shared/util.js';
+import { t, has, money, sqName, sqShort } from './i18n.js';
+import { createShell } from '/shared/shell.js';
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const safeColor = c => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#888');
-
-const store = {
-  get(key, fallback) {
-    try { const v = localStorage.getItem(`mono.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
-  },
-  set(key, value) {
-    try {
-      if (value == null) localStorage.removeItem(`mono.${key}`);
-      else localStorage.setItem(`mono.${key}`, JSON.stringify(value));
-    } catch { /* storage blocked */ }
-  },
-};
-
-// The board is the same file the server plays by.
 const BOARD = await (await fetch('board.json')).json();
 const SQ = BOARD.squares;
 const GROUP_SQ = {};
-for (const s of SQ) if (s.group) (GROUP_SQ[s.group] ||= []).push(s.i);
-const GROUP_COLOR = {
-  brown: '#8a5a3b', lightblue: '#9fd6ee', pink: '#d63c95', orange: '#f2921d',
-  red: '#e5322d', yellow: '#f5d300', green: '#2f9e4f', darkblue: '#1f4fa8', rail: '#1d1a16', util: '#9a9183',
-};
-const ICON = { go: '➜', chance: '?', chest: '★', tax: '💰', rail: '🚂', jail: '', parking: '🅿️', gotojail: '👮' };
-const utilIcon = i => (i === 12 ? '💡' : '🚰');
+for (const sq of SQ) if (sq.group) (GROUP_SQ[sq.group] ||= []).push(sq.i);
+const GROUP_HEX = { brown: '#8a5a3b', lightblue: '#9fd6ee', pink: '#d63c95', orange: '#f2921d', red: '#e5322d', yellow: '#f5d300', green: '#2f9e4f', darkblue: '#1f4fa8', rail: '#1d1a16', util: '#7d7566' };
+const groupOf = i => SQ[i].group;
+const hexOfGroup = g => GROUP_HEX[g] || '#8a8a8a';
 const mortgageValue = i => SQ[i].price / 2;
 const unmortgageCost = i => Math.ceil((mortgageValue(i) * 11) / 10);
 
+// ================================================================
+// settings, icons, state
+// ================================================================
+
 const SETTINGS_UI = [
-  { key: 'timeLimit', hint: true, type: 'select', options: [[0, () => t('opt.noLimit')], ...[30, 45, 60, 90].map(n => [n, () => t('opt.minutes', { n })])] },
-  { key: 'startCash', type: 'select', options: [1000, 1500, 2000, 2500].map(n => [n, () => money(n)]) },
-  { key: 'dealProps', hint: true, type: 'select', options: [[0, () => t('opt.none')], [2, () => t('opt.props', { n: 2 })], [3, () => t('opt.props', { n: 3 })]] },
+  { key: 'timeLimit', hint: true, type: 'select', options: [[0, () => t('opt.noLimit')], ...[30, 45, 60, 90].map(m => [m, () => t('opt.minutes', { n: m })])] },
+  { key: 'startCash', hint: true, type: 'select', options: [1000, 1500, 2000, 2500].map(v => [v, () => money(v)]) },
+  { key: 'dealProps', hint: true, type: 'select', options: [[0, () => t('opt.off')], ...[2, 3].map(n => [n, () => t('opt.props', { n })])] },
   { key: 'turnTimer', hint: true, type: 'select', options: [[0, () => t('opt.off')], ...[30, 60, 90].map(n => [n, () => t('opt.seconds', { n })])] },
   { key: 'auctions', hint: true, type: 'bool' },
   { key: 'freeParking', hint: true, type: 'bool' },
   { key: 'doubleGo', hint: true, type: 'bool' },
 ];
-const REACTIONS = ['😂', '😡', '😎', '🔥', '👏', '😭', '🤡', '💀', '🙏', '👀'];
-const MAX_PLAYERS = 8;
 
-const app = {
-  session: null,
-  state: null,
-  es: null,
-  info: null,
-  booting: true,
-  lastSeq: 0,
+// Monopoly's own icons, drawn by the rules of the shared set (shared/icons.js): 24 × 24, a
+// 1.75 px stroke in the current colour.
+const I = {
+  go: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  chance: '<path d="M8.8 9a3.2 3.2 0 1 1 4.9 2.7c-1 .6-1.7 1.3-1.7 2.6M12 18v.5"/>',
+  chest: '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6h9A3.5 3.5 0 0 1 20 9.5V11M4 11h16v8.5H4zM10 11v3h4v-3"/>',
+  rail: '<rect x="6" y="3.5" width="12" height="11.5" rx="3"/><path d="M6 10h12M9.5 6.8v.6M14.5 6.8v.6M9 19.5l1.7-4.5M15 19.5l-1.7-4.5M7.5 19.5h9"/>',
+  bulb: '<path d="M9 17.5h6M10 20.5h4M8.5 14a6 6 0 1 1 7 0c-.9.8-1.5 1.5-1.5 3.5h-4c0-2-.6-2.7-1.5-3.5z"/>',
+  drop: '<path d="M12 3.5S6 10 6 14a6 6 0 0 0 12 0c0-4-6-10.5-6-10.5z"/>',
+  coins: '<ellipse cx="12" cy="6.5" rx="7" ry="3"/><path d="M5 6.5v5.5c0 1.7 3.1 3 7 3s7-1.3 7-3V6.5M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
+  car: '<path d="M4.5 12.5l1.7-4.4A2 2 0 0 1 8 6.8h8a2 2 0 0 1 1.8 1.3l1.7 4.4M4 12.5h16a1 1 0 0 1 1 1V17h-2.3M3 17v-3.5a1 1 0 0 1 1-1M7.3 17h9.4"/><circle cx="5.3" cy="17" r="1.7"/><circle cx="18.7" cy="17" r="1.7"/>',
+  bars: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9.7 4v16M14.3 4v16"/>',
+  tojail: '<path d="M3 8h8M8 4.5L11.5 8 8 11.5"/><rect x="12.5" y="12" width="8" height="8" rx="1.8"/><path d="M14.8 12v-2a1.7 1.7 0 0 1 3.4 0v2M4.5 20.5V14"/>',
+  gavel: '<path d="M8 6.5l4-4 5.5 5.5-4 4zM12 10.5l-7 7M9.5 20.5H20"/>',
+  ticket: '<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M14.5 7v10" stroke-dasharray="1.4 2.6"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M8.7 8.7v.5M15.3 8.7v.5M12 12v.5M8.7 15.3v.5M15.3 15.3v.5" stroke-width="2.8"/>',
+};
+const gi = (name, cls = '') => svgIcon(I[name] || '', cls);
+// a mark for a button: one of Monopoly's icons, or one of the shared set
+const markOf = name => (I[name] ? gi(name) : icon(name));
+const sqIcon = sq => ({ chance: 'chance', chest: 'chest', tax: 'coins', rail: 'rail', parking: 'car', gotojail: 'tojail', go: 'go' }[sq.type] || (sq.i === 12 ? 'bulb' : 'drop'));
+
+const HOUSE = '<svg class="house" viewBox="0 0 12 10" aria-hidden="true"><path d="M6 1 11 5H9.6V9H2.4V5H1z"/></svg>';
+const HOTEL = '<svg class="hotel" viewBox="0 0 20 10" aria-hidden="true"><rect x="1" y="1.5" width="18" height="7" rx="1"/></svg>';
+const bldHtml = h => (h === 5 ? HOTEL : HOUSE.repeat(h));
+
+// How a token travels. A hidden tab shows nothing (tokens just move). With reduced motion
+// nothing hops or flies, but a token still travels to its square, in a straight line: where it
+// went is the point, the hop is the fun.
+const travel = () => (document.hidden ? 'still' : motion.reduced ? 'calm' : 'full');
+const fxOn = () => !motion.reduced && !document.hidden;
+
+const G = {
+  room: null,          // the seat the board was drawn for
   gameId: null,
-  drawerOpen: false,
-  drawerTab: 'chat',
-  unread: 0,
-  resultsKey: null,
-  skew: 0,
-  lobbySig: '',
-  chatMsgs: [],
-  logEvents: [],
-  lastRooms: [],
-  roomPollTimer: 0,
-  connBannerTimer: 0,
-  deed: null,          // square shown in the deed modal
-  sheet: null,         // player shown in the player modal
-  trade: null,         // trade being composed: { to, give, take }
-  shown: { pos: {} },  // where tokens are drawn (they walk there over time)
-  walking: Promise.resolve(),
+  lastSeq: 0,
+  logEvents: [],       // kept so the log can be redrawn when the language changed
+  story: [],
+  shown: {},           // player id → the square their token is drawn on (tokens walk there)
+  at: new Map(),       // player id → "x,y" where their token stands, in board pixels
+  tokens: new Map(),   // player id → its element
+  chain: Promise.resolve(),
+  gen: 0,              // bumped to drop what is queued (new game, hidden tab)
+  pending: 0,          // events still waiting to play: when they pile up, tokens hurry
+  rolling: false,
+  sent: {},            // when each action was last sent (a double tap is one)
+  deed: null,          // the square whose card is open
+  sheet: null,         // the player whose sheet is open
+  trade: null,         // the trade being written: { to, give, take }
   auctionSeen: null,
   offerSeen: null,
+  resultsKey: null,
+  cardTimer: 0,
+  boardSig: '',
   timerRaf: 0,
   lastTickSec: -1,
-  rolling: false,
-  story: [],           // the last few things that happened, told in the board center
 };
 
-const me = () => app.state?.me;
-const member = id => app.state?.members.find(m => m.id === id);
-const isHost = () => Boolean(app.state && app.state.hostId === app.state.me);
-const nameOf = (id, you = true) => (id === me() && you ? t('you') : member(id)?.name ?? t('someone'));
-const colorOf = id => safeColor(member(id)?.color);
-const game = () => app.state?.game;
+let sh;   // the shared shell, once createShell() has run
+const me = () => sh.me();
+const game = () => sh.state?.game;
+const now = () => Date.now() + sh.skew;
 const playerOf = id => game()?.players.find(p => p.id === id);
-const now = () => Date.now() + app.skew;
+const inGame = () => Boolean(playerOf(me())) && !playerOf(me()).bankrupt;
+const colorOf = id => sh.colorOf(id);
 
-function errorMessage(err) {
-  if (err.code && has(`err.${err.code}`)) return t(`err.${err.code}`, { ...(err.params || {}), amount: err.params?.amount != null ? money(err.params.amount) : '', min: err.params?.min != null ? money(err.params.min) : '' });
-  return err.message;
-}
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 
-function avatarHtml(m) {
-  if (!m) return '<div class="avatar">?</div>';
-  const initial = esc([...m.name][0] || '?');
-  return `<div class="avatar" style="--av:${safeColor(m.color)}">${initial}${m.isBot ? '<i class="bot">🤖</i>' : ''}</div>`;
-}
-
-// ================================================================
-// network
-// ================================================================
-
-async function api(path, body) {
-  const res = await fetch(`/api/${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-  let data = {};
-  try { data = await res.json(); } catch { /* empty */ }
-  if (!res.ok) {
-    const err = new Error(data.error || t('err.requestFailed', { status: res.status }));
-    err.status = res.status;
-    err.code = data.code;
-    err.params = data.params;
-    throw err;
-  }
-  return data;
-}
-
-async function act(action, extra = {}) {
-  if (!app.session) return false;
-  try {
-    await api('action', { code: app.session.code, token: app.session.token, action, ...extra });
-    return true;
-  } catch (err) {
-    sfx.error();
-    if (err instanceof TypeError) toast(t('err.connection'), 'error');
-    else toast(errorMessage(err), 'error');
-    if (err.status === 404) recheck();
-    return false;
-  }
-}
-
-const voice = createVoice({
-  send: (action, extra) => (app.session
-    ? api('action', { code: app.session.code, token: app.session.token, action, ...extra }).catch(() => {})
-    : Promise.resolve()),
-  onChange: renderVoice,
-  onSpeaking: (id, on) => { for (const el of speakerEls(id)) el.toggleAttribute('data-speaking', on); },
-  notify: key => toast(t(key), 'info', 4500),
-});
-
-function speakerEls(id) {
-  return [$(`#players [data-pid="${id}"]`), $(`#lobby-players li[data-id="${id}"]`)].filter(Boolean);
-}
-
-function renderVoice() {
-  for (const b of $$('.voice-btn')) {
-    b.classList.toggle('on', voice.on);
-    b.title = t(voice.on ? 'voice.leave' : 'voice.join');
-  }
-  for (const b of $$('.mic-btn')) {
-    b.classList.toggle('hidden', !voice.on);
-    b.classList.toggle('muted', voice.muted);
-    b.textContent = voice.muted ? '🔇' : '🎙️';
-    b.title = t(voice.muted ? 'voice.unmute' : 'voice.mute');
-  }
-}
-
-const voiceTag = m => (m?.voice ? `<span class="voice-tag" title="${esc(t(m.voiceMuted ? 'voice.mutedTag' : 'voice.onTag'))}">${m.voiceMuted ? '🔇' : '🎙️'}</span>` : '');
-
-function saveSession(s) {
-  app.session = s;
-  try { sessionStorage.setItem('mono.session', JSON.stringify(s)); } catch { /* ignore */ }
-  store.set('last', { ...s, name: $('#name-input').value.trim() });
-}
-function loadTabSession() {
-  try { const v = sessionStorage.getItem('mono.session'); return v ? JSON.parse(v) : null; } catch { return null; }
-}
-function clearSession() {
-  app.session = null;
-  try { sessionStorage.removeItem('mono.session'); } catch { /* ignore */ }
-  store.set('last', null);
-}
-
-function enterRoom(session) {
-  saveSession(session);
-  app.booting = true;
-  app.lastSeq = 0;
-  app.gameId = null;
-  app.lobbySig = '';
-  history.replaceState(null, '', `?room=${session.code}`);
-  connect();
-}
-
-// Live updates come over an event stream; proxies that hold streams back (the online
-// link) get long polling instead (see the UNO client for the long story).
-const STREAM_WATCHDOG_MS = 4000;
-let usePolling = false;
-
-function disconnect() {
-  clearTimeout(app.streamWatchdog);
-  if (app.es) { app.es.close(); app.es = null; }
-  app.pollGen = (app.pollGen || 0) + 1;
-}
-
-function connect() {
-  disconnect();
-  if (usePolling) { pollLoop(app.pollGen); return; }
-  const { code, token } = app.session;
-  const es = new EventSource(`/api/stream?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`);
-  app.es = es;
-  let heard = false;
-  app.streamWatchdog = setTimeout(() => {
-    if (heard || app.es !== es) return;
-    usePolling = true;
-    connect();
-  }, STREAM_WATCHDOG_MS);
-  es.onopen = () => setConn(true);
-  es.onmessage = ev => {
-    heard = true;
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch { return; }
-    onMessage(msg);
-  };
-  es.onerror = () => {
-    setConn(false);
-    if (es.readyState === EventSource.CLOSED) {
-      es.close();
-      recheck();
-    }
-  };
-}
-
-async function pollLoop(gen) {
-  let cid = '';
-  while (app.pollGen === gen && app.session) {
-    const { code, token } = app.session;
-    try {
-      const res = await fetch(`/api/poll?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}&cid=${cid}`, { cache: 'no-store' });
-      if (app.pollGen !== gen) return;
-      if (res.status === 404) { recheck(); return; }
-      if (!res.ok) throw new Error(res.status);
-      const data = await res.json();
-      cid = data.cid;
-      setConn(true);
-      for (const msg of data.messages) {
-        if (app.pollGen !== gen) return;
-        onMessage(msg);
-      }
-    } catch {
-      if (app.pollGen !== gen) return;
-      setConn(false);
-      await new Promise(r => setTimeout(r, 1500));
-    }
-  }
-}
-
-let recheckTimer = 0;
-async function recheck() {
-  clearTimeout(recheckTimer);
-  if (!app.session) return;
-  try {
-    await api('check', app.session);
-    recheckTimer = setTimeout(() => app.session && connect(), 800);
-  } catch (err) {
-    if (err.status === 404) leaveToHome(t('toast.roomGone'));
-    else recheckTimer = setTimeout(recheck, 2500);
-  }
-}
-
-function setConn(ok) {
-  clearTimeout(app.connBannerTimer);
-  if (ok) { $('#conn-banner').classList.add('hidden'); return; }
-  app.connBannerTimer = setTimeout(() => {
-    if (app.session) $('#conn-banner').classList.remove('hidden');
-  }, 1500);
-}
-
-function leaveToHome(message) {
-  voice.leave(true);
-  clearTimeout(recheckTimer);
-  disconnect();
-  clearSession();
-  app.state = null;
-  app.resultsKey = null;
-  app.logEvents = [];
-  app.chatMsgs = [];
-  $('#log-list').innerHTML = '';
-  $('#chat-list').innerHTML = '';
-  closeAllModals();
-  setConn(true);
-  stopTimer();
-  history.replaceState(null, '', location.pathname);
-  showScreen('home');
-  if (message) toast(message, 'info', 3500);
-}
-
-function onMessage(msg) {
-  switch (msg.type) {
-    case 'state': {
-      const prev = app.state;
-      app.state = msg.state;
-      app.skew = msg.state.serverTime - Date.now();
-      render(prev);
-      app.booting = false;
-      break;
-    }
-    case 'chat': addChat(msg.msg, true); break;
-    case 'chatHistory':
-      app.chatMsgs = [];
-      $('#chat-list').innerHTML = '';
-      for (const m of msg.messages) addChat(m, false);
-      break;
-    case 'react': showReaction(msg.from, msg.emoji); break;
-    case 'signal': voice.onSignal(msg.from, msg.data); break;
-    case 'kicked':
-      disconnect();
-      leaveToHome(has(`kick.${msg.reason}`) ? t(`kick.${msg.reason}`) : msg.reason);
-      break;
-    default: break;
-  }
+// HTML that is only redrawn when it changed, so a button keeps the focus it had
+function setHtml(box, html) {
+  if (box.dataset.html === html) return;
+  const focus = box.contains(document.activeElement) ? document.activeElement : null;
+  const key = focus && (focus.dataset.act || focus.dataset.manage || focus.dataset.deed || focus.dataset.pid || focus.dataset.partner || focus.dataset.bid);
+  box.dataset.html = html;
+  box.innerHTML = html;
+  if (key) box.querySelector(`[data-act="${key}"], [data-manage="${key}"], [data-deed="${key}"], [data-pid="${key}"], [data-partner="${key}"], [data-bid="${key}"]`)?.focus({ preventScroll: true });
 }
 
 // ================================================================
-// screens
+// the board: printed once, any size
 // ================================================================
 
-let wakeLock = null;
-function keepAwake(on) {
-  if (!on || document.hidden) { wakeLock?.then(l => l?.release()); wakeLock = null; return; }
-  if (!wakeLock && navigator.wakeLock) wakeLock = navigator.wakeLock.request('screen').catch(() => null);
-}
-
-function showScreen(name) {
-  for (const s of ['home', 'lobby', 'game']) $(`#screen-${s}`).classList.toggle('hidden', s !== name);
-  const changed = document.body.dataset.screen !== name;
-  document.body.dataset.screen = name;
-  keepAwake(name === 'game');
-  if (name === 'home') startRoomPolling(); else stopRoomPolling();
-  if (changed && name === 'game') requestAnimationFrame(layoutBoard);
-}
-
-function render(prev) {
-  const s = app.state;
-  if (!s) return;
-  voice.sync(s.members, s.me);
-  renderVoice();
-  if (!s.game) {
-    if (app.resultsKey) { closeModal('results'); app.resultsKey = null; }
-    stopTimer();
-    for (const m of ['deed', 'player', 'auction', 'trade', 'offer']) closeModal(m);
-    showScreen('lobby');
-    renderLobby(s);
-    app.gameId = null;
-    return;
-  }
-  showScreen('game');
-  renderGame(s, prev);
-}
-
-// ---------------- home ----------------
-
-async function loadInfo() {
-  try {
-    const res = await fetch('/api/info');
-    app.info = await res.json();
-  } catch { app.info = null; }
-  renderAddresses($('#home-addresses'));
-  if (app.state) renderAddresses($('#lobby-addresses'), app.state.code);
-  if (app.info?.online) setTimeout(loadInfo, app.info.publicUrl ? 30000 : 3000);
-}
-
-function renderAddresses(box, code) {
-  if (!box) return;
-  const suffix = code ? `/monopoly/?room=${code}` : '/monopoly/';
-  const port = app.info?.port || location.port || 80;
-  const pub = app.info?.publicUrl;
-  const viaPublic = pub && location.origin === new URL(pub).origin;
-  const lan = viaPublic ? [] : (app.info?.addresses || []).map(a => ({ url: `http://${a.address}:${port}${suffix}`, iface: a.iface, weak: a.address.startsWith('169.254.') }));
-  const list = pub ? [{ url: pub + suffix, iface: t('addr.online'), online: true }, ...lan] : lan;
-  if (code) renderQr(list.find(a => !a.weak)?.url);
-  const pending = app.info?.online && !pub ? `<div class="addr pending"><small>${esc(t('addr.onlineWait'))}</small></div>` : '';
-  if (!list.length) {
-    box.innerHTML = `${pending}<div class="addr"><a href="${esc(location.origin + suffix)}">${esc(location.origin + suffix)}</a></div>
-      <p class="muted small">${esc(t('addr.none'))}</p>`;
-    return;
-  }
-  box.innerHTML = pending + list.map(a => `
-    <div class="addr${a.weak ? ' weak' : ''}${a.online ? ' online' : ''}">
-      <div><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url.replace(/^https?:\/\//, ''))}</a><br><small>${esc(a.iface)}${a.weak ? ` · ${esc(t('addr.weak'))}` : ''}</small></div>
-      <button class="btn ghost sm" data-copy="${esc(a.url)}">${esc(t('btn.copy'))}</button>
-    </div>`).join('');
-}
-
-function renderQr(url) {
-  const box = $('#lobby-qr');
-  box.classList.toggle('hidden', !url);
-  if (!url || box.dataset.url === url) return;
-  box.dataset.url = url;
-  box.querySelector('.qr-img').innerHTML = qrSvg(url);
-}
-
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch { /* ignore */ }
-    ta.remove();
-  }
-  toast(t('toast.copied'), 'good', 1500);
-}
-
-function startRoomPolling() {
-  stopRoomPolling();
-  const poll = async () => {
-    try {
-      const res = await fetch('/api/rooms?game=monopoly');
-      app.lastRooms = (await res.json()).rooms;
-    } catch { app.lastRooms = []; }
-    renderRoomList();
-  };
-  poll();
-  app.roomPollTimer = setInterval(poll, 3000);
-}
-function stopRoomPolling() { clearInterval(app.roomPollTimer); }
-
-function renderRoomList() {
-  const rooms = app.lastRooms;
-  const last = store.get('last', null);
-  const items = [];
-  if (last && rooms.some(r => r.code === last.code)) {
-    items.push(`<button class="room-item" data-rejoin="1"><span><b>${esc(last.code)}</b><br><small>${t('rooms.rejoin', { name: esc(last.name || '?') })}</small></span><span class="status">${esc(t('rooms.rejoinTag'))}</span></button>`);
-  }
-  for (const r of rooms) {
-    if (last && r.code === last.code) continue;
-    items.push(`<button class="room-item" data-join="${esc(r.code)}">
-      <span><b>${esc(r.code)}</b><br><small>${t('rooms.desc', { host: esc(r.host), n: r.players })}</small></span>
-      <span class="status ${r.status === 'playing' ? 'playing' : ''}">${esc(t(`rooms.status.${r.status}`))}</span>
-    </button>`);
-  }
-  $('#room-list').innerHTML = items.join('');
-}
-
-// the name is shared with the other games on this server
-function storedName() {
-  const own = store.get('name', '');
-  if (own) return own;
-  try { return JSON.parse(localStorage.getItem('uno.name') || '""'); } catch { return ''; }
-}
-
-function myName() {
-  const input = $('#name-input');
-  const name = input.value.trim();
-  if (!name) {
-    toast(t('toast.enterName'), 'error');
-    input.focus();
-    return null;
-  }
-  store.set('name', name);
-  return name;
-}
-
-async function createRoom() {
-  const name = myName();
-  if (!name) return;
-  try {
-    enterRoom(await api('create', { name, game: 'monopoly' }));
-  } catch (err) { toast(errorMessage(err), 'error'); }
-}
-
-async function joinRoom(code) {
-  const name = myName();
-  if (!name) return;
-  code = String(code || '').trim().toUpperCase();
-  if (code.length !== 4) { toast(t('toast.codeLength'), 'error'); $('#code-input').focus(); return; }
-  const last = store.get('last', null);
-  try {
-    enterRoom(await api('join', { code, name, game: 'monopoly', token: last?.code === code ? last.token : undefined }));
-  } catch (err) {
-    if (err.code === 'wrongGame' && /^[a-z]+$/.test(err.params?.game || '')) { location.href = `/${err.params.game}/?room=${code}`; return; }
-    toast(errorMessage(err), 'error');
-  }
-}
-
-// ---------------- lobby ----------------
-
-function buildSettingsForm() {
-  const form = $('#settings-form');
-  form.innerHTML = SETTINGS_UI.map(s => {
-    const hint = s.hint ? `<small data-i18n="set.${s.key}.hint"></small>` : '';
-    const label = `<span class="lbl"><b data-i18n="set.${s.key}"></b>${hint}</span>`;
-    if (s.type === 'bool') {
-      return `<label class="setting">${label}<span class="switch"><input type="checkbox" name="${s.key}"><i></i></span></label>`;
-    }
-    const opts = s.options.map(([v]) => `<option value="${v}"></option>`).join('');
-    return `<label class="setting">${label}<select name="${s.key}">${opts}</select></label>`;
-  }).join('');
-  labelSettingsForm();
-  form.addEventListener('change', () => {
-    const settings = {};
-    for (const s of SETTINGS_UI) {
-      const el = form.elements[s.key];
-      settings[s.key] = s.type === 'bool' ? el.checked : Number(el.value);
-    }
-    act('settings', { settings });
-  });
-}
-
-function labelSettingsForm() {
-  const form = $('#settings-form');
-  applyStatic(form);
-  for (const s of SETTINGS_UI) {
-    if (s.type !== 'select') continue;
-    for (const [v, label] of s.options) {
-      const opt = [...form.elements[s.key].options].find(o => o.value === String(v));
-      if (opt) opt.textContent = label();
-    }
-  }
-}
-
-function fillSettings(settings, editable) {
-  const form = $('#settings-form');
-  for (const s of SETTINGS_UI) {
-    const el = form.elements[s.key];
-    if (s.type === 'bool') el.checked = Boolean(settings[s.key]);
-    else el.value = String(settings[s.key]);
-    el.disabled = !editable;
-  }
-}
-
-function renderLobby(s) {
-  $('#lobby-code').textContent = s.code;
-  $('#lobby-code-2').textContent = s.code;
-  const host = isHost();
-  const sig = JSON.stringify([s.members, s.hostId, host, getLang()]);
-  if (sig !== app.lobbySig) {
-    app.lobbySig = sig;
-    $('#lobby-count').textContent = `${s.members.length}/${MAX_PLAYERS}`;
-    $('#lobby-players').innerHTML = s.members.map(m => `
-      <li data-id="${m.id}">
-        ${avatarHtml(m)}
-        <span class="pname">${esc(m.name)}</span>
-        <span class="tags">
-          ${m.id === s.hostId ? `<span class="tag host">${t('tag.host')}</span>` : ''}
-          ${m.id === s.me ? `<span class="tag you">${t('tag.you')}</span>` : ''}
-          ${m.isBot ? `<span class="tag">${t('tag.bot')}</span>` : ''}
-          ${!m.connected ? `<span class="tag off">${t('tag.away')}</span>` : ''}
-          ${voiceTag(m)}
-        </span>
-        ${host && m.id !== s.me ? `<button class="btn ghost sm kick" data-kick="${m.id}" title="${esc(t('lobby.remove', { name: m.name }))}">✕</button>` : ''}
-      </li>`).join('');
-    for (const m of s.members) if (voice.isSpeaking(m.id)) $(`#lobby-players li[data-id="${m.id}"]`)?.setAttribute('data-speaking', '');
-  }
-  $('#btn-add-bot').classList.toggle('hidden', !host || s.members.length >= MAX_PLAYERS);
-  fillSettings(s.settings, host);
-  $('#rules-lock').textContent = host ? t('lobby.youPick') : t('lobby.hostPicks');
-  const start = $('#btn-start');
-  start.classList.toggle('hidden', !host);
-  start.disabled = s.members.length < 2;
-  start.textContent = s.members.length < 2 ? t('lobby.needPlayers') : t('lobby.start', { n: s.members.length });
-  const hostName = member(s.hostId)?.name || t('theHost');
-  $('#lobby-wait').textContent = host ? t('lobby.hint') : t('lobby.waiting', { name: hostName });
-  const addrBox = $('#lobby-addresses');
-  if (!addrBox.children.length || addrBox.dataset.code !== s.code || addrBox.dataset.lang !== getLang()) {
-    addrBox.dataset.code = s.code;
-    addrBox.dataset.lang = getLang();
-    renderAddresses(addrBox, s.code);
-  }
-}
-
-// ================================================================
-// the board
-// ================================================================
-
-// grid cell of each square: GO bottom right, then clockwise
+// GO is the bottom right corner; from there the squares run clockwise.
 function cellOf(i) {
   if (i <= 10) return { row: 11, col: 11 - i, side: 'b' };
   if (i <= 20) return { row: 11 - (i - 10), col: 1, side: 'l' };
   if (i <= 30) return { row: 1, col: 1 + (i - 20), side: 't' };
   return { row: 1 + (i - 30), col: 11, side: 'r' };
 }
-const isCorner = i => i % 10 === 0;
-
-function buildBoard() {
-  const board = $('#board');
-  for (const el of $$('.tile', board)) el.remove();
-  const frag = document.createDocumentFragment();
-  for (const sq of SQ) {
-    const { row, col, side } = cellOf(sq.i);
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = `tile ${isCorner(sq.i) ? 'corner' : `side-${side}`} t-${sq.type}`;
-    el.dataset.sq = sq.i;
-    el.style.gridArea = `${row} / ${col}`;
-    el.innerHTML = tileInner(sq);
-    frag.appendChild(el);
-  }
-  board.prepend(frag);
-}
 
 function tileInner(sq) {
-  const name = esc(sqName(sq.i));
-  if (isCorner(sq.i)) {
-    if (sq.type === 'jail') {
-      return `<div class="tile-in"><div class="cell"><span>${esc(t('board.inJail'))}</span></div><div class="visit">${esc(t('board.visiting'))}</div></div>`;
-    }
-    return `<div class="tile-in"><div class="big">${ICON[sq.type]}</div><div class="nm">${name}</div>${sq.type === 'go' ? `<div class="sub">${esc(t('board.collect', { amount: money(200) }))}</div>` : ''}</div>`;
+  const name = `<span class="nm">${esc(sqShort(sq.i))}</span>`;
+  const mark = sqIcon(sq);
+  if (sq.price != null) {
+    const band = sq.type === 'street' ? `<span class="band"><span class="bld"></span></span>` : '';
+    return `<span class="tile-in g-${sq.group}">${band}${sq.type !== 'street' ? gi(mark, 'icon') : ''}${name}<span class="pr">${money(sq.price)}</span><span class="foot"></span></span>`;
   }
-  const band = sq.type === 'street' ? `<div class="band" style="--g:${GROUP_COLOR[sq.group]}"><span class="bld"></span></div>` : '';
-  const icon = sq.type === 'street' ? '' : `<div class="ic">${sq.type === 'util' ? utilIcon(sq.i) : ICON[sq.type]}</div>`;
-  const price = sq.price ? money(sq.price) : sq.type === 'tax' ? money(sq.amount) : '';
-  const long = sqName(sq.i).split(/\s+/).some(w => w.length > 10) ? ' long' : '';
-  return `<div class="tile-in">${band}<div class="nm${long}">${name}</div>${icon}<div class="pr">${price}</div><div class="own"></div></div>`;
-}
-
-let boardSig = '';
-function renderBoard(g) {
-  const sig = JSON.stringify([g.owner, g.houses, g.mortgaged, g.offer, g.auction?.square, g.players.map(p => member(p.id)?.color), getLang()]);
-  if (sig === boardSig) return;
-  boardSig = sig;
-  for (const el of $$('#board .tile')) {
-    const i = Number(el.dataset.sq);
-    const owner = g.owner[i];
-    el.classList.toggle('owned', Boolean(owner));
-    el.classList.toggle('mortgaged', Boolean(g.mortgaged[i]));
-    el.classList.toggle('offer', g.offer === i || g.auction?.square === i);
-    el.classList.toggle('mine', owner === me());
-    if (owner) el.style.setProperty('--owner', colorOf(owner)); else el.style.removeProperty('--owner');
-    const own = $('.own', el);
-    if (own) own.textContent = owner ? (member(owner)?.name ?? '') : '';
-    const bld = $('.bld', el);
-    if (bld) {
-      const h = g.houses[i];
-      bld.innerHTML = h === 5 ? '<i class="hotel"></i>' : '<i class="house"></i>'.repeat(h);
-    }
+  switch (sq.type) {
+    case 'go': return `<span class="tile-in">${gi('go', 'icon')}${name}<span class="sub">${esc(t('board.collect', { amount: money(200) }))}</span></span>`;
+    case 'jail': return `<span class="tile-in"><span class="cell">${gi('bars', 'icon')}<b>${esc(t('board.inJail'))}</b></span><span class="visit">${esc(t('board.visiting'))}</span></span>`;
+    case 'parking': return `<span class="tile-in">${name}${gi('car', 'icon')}<span class="pot"></span></span>`;
+    case 'gotojail': return `<span class="tile-in">${gi('tojail', 'icon')}${name}</span>`;
+    case 'tax': return `<span class="tile-in">${gi('coins', 'icon')}${name}<span class="pr">${money(sq.amount)}</span></span>`;
+    default: return `<span class="tile-in">${gi(mark, 'icon')}${name}</span>`;
   }
 }
 
-// Sizes everything from one number: the cell width.
-function layoutBoard() {
-  const area = $('#board-area');
-  if (!area || area.offsetParent === null) return;
-  const wide = matchMedia('(min-width: 860px), (orientation: landscape) and (min-width: 600px)').matches;
-  const w = area.clientWidth;
-  const h = wide ? area.clientHeight : window.innerHeight * 0.9;
-  // room for the border and the drop shadow
-  const size = Math.max(280, Math.floor(Math.min(w, h)) - 14);
-  const c = size / 12.2;
-  const board = $('#board');
-  board.style.setProperty('--c', `${c}px`);
-  board.style.setProperty('--S', `${c * 12.2}px`);
-  placeTokens(false);
+function buildBoard() {
+  $('#board').insertAdjacentHTML('afterbegin', SQ.map(sq => {
+    const { row, col, side } = cellOf(sq.i);
+    const corner = row === 1 || row === 11 ? (col === 1 || col === 11) : false;
+    return `<button class="tile side-${side} t-${sq.type}${corner ? ' corner' : ''}" type="button" data-sq="${sq.i}" style="grid-area:${row} / ${col}">${tileInner(sq)}</button>`;
+  }).join(''));
+  G.boardSig = '';
 }
 
-// pixel center of a square (board coordinates)
+// One number sizes the whole board: the width of a square.
+const cell = () => parseFloat($('#board').style.getPropertyValue('--c')) || 30;
+
+// the centre of a square, in board pixels
 function tileCenter(i) {
-  const c = parseFloat($('#board').style.getPropertyValue('--c')) || 40;
+  const c = cell();
   const edge = k => (k === 1 ? 0 : 1.6 * c + (k - 2) * c);
   const size = k => (k === 1 || k === 11 ? 1.6 * c : c);
   const { row, col } = cellOf(i);
-  return { x: edge(col) + size(col) / 2, y: edge(row) + size(row) / 2, c };
+  return { x: edge(col) + size(col) / 2, y: edge(row) + size(row) / 2 };
 }
 
-// ---------------- tokens ----------------
+// as large as the room allows, leaving the players some under or beside the board
+const WIDE = matchMedia('(orientation: landscape), (min-width: 700px)');
+// the players beside the board, but the column is taller than it is wide: the board leads
+const TALL = matchMedia('(min-width: 700px) and (orientation: portrait)');
+// the middle of the board is nine squares high. Below this it can't hold the last moves and the
+// advice: the advice then leaves the board for the line under it (css)
+const ROOMY_MIDDLE = 430;
+function layoutBoard() {
+  const stage = $('.stage');
+  if (!stage || !stage.clientWidth || document.body.dataset.screen !== 'game') return;
+  const body = $('#game-body').clientHeight;
+  // narrow and upright: the board is as wide as the screen, and the advice and the players go
+  // under it (the screen scrolls when the height doesn't hold all of it)
+  const room = TALL.matches
+    ? Math.min(stage.clientWidth, body - 140)
+    : WIDE.matches
+      ? Math.min(stage.clientWidth, stage.clientHeight)
+      : stage.clientWidth;
+  const c = Math.max(18, Math.floor((room - 6) / 12.2));
+  $('#board').style.setProperty('--c', `${c}px`);
+  $('.mono').classList.toggle('roomy', c * 9 >= ROOMY_MIDDLE);
+  placeTokens({ slide: false });
+}
+
+// whose is what, the houses, the square on offer
+function renderBoard(g) {
+  const sig = JSON.stringify([g.owner, g.houses, g.mortgaged, g.offer, g.auction?.square, g.settings.freeParking, g.pot, g.players.map(p => sh.member(p.id)?.color), document.documentElement.lang]);
+  if (sig === G.boardSig) return;
+  G.boardSig = sig;
+  for (const el of $$('#board .tile')) {
+    const i = Number(el.dataset.sq);
+    const sq = SQ[i];
+    const owner = g.owner[i];
+    el.classList.toggle('owned', Boolean(owner));
+    el.classList.toggle('mortgaged', Boolean(g.mortgaged[i]));
+    el.classList.toggle('mine', owner === me());
+    el.classList.toggle('offer', (g.phase === 'play' && g.offer === i) || g.auction?.square === i);
+    if (owner) el.style.setProperty('--owner', colorOf(owner)); else el.style.removeProperty('--owner');
+    const bld = $('.bld', el);
+    if (bld) bld.innerHTML = bldHtml(g.houses[i]);
+    const pot = $('.pot', el);
+    if (pot) pot.textContent = g.settings.freeParking && g.pot ? money(g.pot) : '';
+    let state = '';
+    if (owner) state = `${t('tile.owned', { name: sh.nameOf(owner) })}${g.houses[i] ? `. ${t(g.houses[i] === 5 ? 'tile.hotel' : 'tile.houses', { n: g.houses[i] })}` : ''}${g.mortgaged[i] ? `. ${t('tile.mortgaged')}` : ''}`;
+    else if (sq.price != null) state = t('tile.free', { amount: money(sq.price) });
+    const label = `${sqName(i)}. ${state}. ${t('tile.card')}`;
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
+  }
+}
+
+// ================================================================
+// tokens
+// ================================================================
 
 function tokenEl(id) {
-  let el = $(`#tokens [data-token="${id}"]`);
+  let el = G.tokens.get(id);
   if (!el) {
     el = document.createElement('div');
     el.className = 'token';
     el.dataset.token = id;
+    G.tokens.set(id, el);
     $('#tokens').appendChild(el);
   }
   return el;
 }
 
-const SPREAD = [[0, 0], [-1, -1], [1, 1], [1, -1], [-1, 1], [0, -1.4], [0, 1.4], [-1.4, 0], [1.4, 0]];
+// a token is its counter and its shadow; mine carries a tag, a prisoner a lock
+function tokenParts(el, id) {
+  const mine = id === me();
+  const jailed = Boolean(playerOf(id)?.jailed) && G.shown[id] === 10;
+  const key = `${mine}|${jailed}`;
+  if (el.dataset.parts === key) return;
+  el.dataset.parts = key;
+  el.classList.toggle('me', mine);
+  el.innerHTML = `<i class="t-shadow" aria-hidden="true"></i><span class="t-body"></span>${mine ? `<span class="t-tag">${esc(t('youShort'))}</span>` : ''}${jailed ? `<span class="t-lock">${icon('lock')}</span>` : ''}`;
+}
 
-function placeTokens(animate = true) {
+// Tokens sharing a square line up along it, two abreast at most: across a square there is
+// room for two. [across, along] in squares; corners get a tighter block.
+const LINEUP = [
+  [[0, 0]],
+  [[0, -.4], [0, .4]],
+  [[0, -.62], [-.28, .3], [.28, .3]],
+  [[-.28, -.5], [.28, -.5], [-.28, .5], [.28, .5]],
+  [[-.28, -.62], [.28, -.62], [-.28, 0], [.28, 0], [0, .62]],
+  [[-.28, -.62], [.28, -.62], [-.28, 0], [.28, 0], [-.28, .62], [.28, .62]],
+  [[-.28, -.66], [.28, -.66], [-.28, -.22], [.28, -.22], [-.28, .22], [.28, .22], [0, .66]],
+  [[-.28, -.66], [.28, -.66], [-.28, -.22], [.28, -.22], [-.28, .22], [.28, .22], [-.28, .66], [.28, .66]],
+];
+const CORNER = [
+  [[0, 0]],
+  [[-.35, 0], [.35, 0]],
+  [[-.4, -.3], [.4, -.3], [0, .4]],
+  [[-.38, -.38], [.38, -.38], [-.38, .38], [.38, .38]],
+  [[-.42, -.38], [0, -.38], [.42, -.38], [-.42, .38], [.42, .38]],
+  [[-.42, -.38], [0, -.38], [.42, -.38], [-.42, .38], [0, .38], [.42, .38]],
+  [[-.5, -.4], [-.17, -.4], [.17, -.4], [.5, -.4], [-.5, .4], [0, .4], [.5, .4]],
+  [[-.5, -.4], [-.17, -.4], [.17, -.4], [.5, -.4], [-.5, .4], [-.17, .4], [.17, .4], [.5, .4]],
+];
+function spots() {
+  const g = game();
+  const out = new Map();
+  const groups = new Map();
+  for (const p of g.players) {
+    if (p.bankrupt) continue;
+    const pos = G.shown[p.id] ?? p.pos;
+    const key = pos === 10 && p.jailed ? 'jail' : pos;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p.id);
+  }
+  const c = cell();
+  for (const [key, ids] of groups) {
+    const pos = key === 'jail' ? 10 : key;
+    const { side } = cellOf(pos);
+    // across and along the square, in pixels
+    const place = ([u, v]) => (side === 'l' || side === 'r' ? [v * c, u * c] : [u * c, v * c]);
+    const shape = (pos % 10 === 0 && key !== 'jail' ? CORNER : LINEUP)[Math.min(ids.length, 8) - 1];
+    ids.forEach((id, k) => {
+      let [dx, dy] = place(shape[Math.min(k, shape.length - 1)]);
+      if (key === 'jail') { dx = dx * .6 + c * .2; dy = dy * .6 - c * .2; }   // in the cell
+      const { x, y } = tileCenter(pos);
+      out.set(id, { x: x + dx, y: y + dy });
+    });
+  }
+  return out;
+}
+
+// Put a token on its point. A token nudged aside for another one slides there; the walker
+// itself jumps, because its counter is what makes the hop.
+function put(el, x, y, slide = true) {
+  const was = G.at.get(el.dataset.token);
+  const to = `${x.toFixed(1)},${y.toFixed(1)}`;
+  if (was === to) return;
+  G.at.set(el.dataset.token, to);
+  el.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
+  if (slide && was && !document.hidden) {
+    const [ox, oy] = was.split(',').map(Number);
+    el.animate([{ transform: `translate(${ox}px, ${oy}px)` }, { transform: el.style.transform }], { duration: 150, easing: 'ease-out' }).finished.catch(() => {});
+  }
+}
+
+const pointOf = el => { const at = G.at.get(el.dataset.token); return at ? at.split(',').map(Number) : null; };
+
+function placeTokens({ walker = '', slide = true } = {}) {
   const g = game();
   if (!g) return;
-  const myPos = playerOf(me()) && !playerOf(me()).bankrupt ? (app.shown.pos[me()] ?? playerOf(me()).pos) : -1;
-  for (const el of $$('#board .tile.here')) if (Number(el.dataset.sq) !== myPos) el.classList.remove('here');
-  const here = $(`#board .tile[data-sq="${myPos}"]`);
-  if (here) { here.classList.add('here'); here.style.setProperty('--me', colorOf(me())); }
-  const alive = g.players.filter(p => !p.bankrupt);
-  const live = new Set(alive.map(p => p.id));
-  for (const el of $$('#tokens .token')) if (!live.has(el.dataset.token)) el.remove();
-  // tokens sharing a square spread out a little
-  const groups = {};
-  for (const p of alive) {
-    const pos = app.shown.pos[p.id] ?? p.pos;
-    const key = pos === 10 && p.jailed ? 'jail' : String(pos);
-    (groups[key] ||= []).push(p.id);
+  const live = new Set();
+  for (const [id, at] of spots()) {
+    live.add(id);
+    const el = tokenEl(id);
+    const m = sh.member(id);
+    el.style.setProperty('--av', colorOf(id));
+    tokenParts(el, id);
+    const initial = esc([...(m?.name || '?')][0].toUpperCase());
+    const body = $('.t-body', el);
+    if (body.textContent !== initial) body.textContent = initial;
+    el.classList.toggle('current', g.phase === 'play' && g.current === id);
+    if (id !== walker) put(el, at.x, at.y, slide);
   }
-  for (const [key, ids] of Object.entries(groups)) {
-    ids.forEach((id, k) => {
-      const pos = key === 'jail' ? 10 : Number(key);
-      const { x, y, c } = tileCenter(pos);
-      const [dx, dy] = SPREAD[k % SPREAD.length];
-      let ox = dx * c * 0.24;
-      let oy = dy * c * 0.24;
-      if (pos === 10) {
-        // in the cell (top right of the corner) or just visiting (along the edges)
-        if (key === 'jail') { ox = ox * 0.7 + c * 0.22; oy = oy * 0.7 - c * 0.22; } else { ox = -c * 0.55 + (k % 4) * c * 0.36; oy = c * 0.55; if (k >= 4) { ox = -c * 0.55; oy = c * 0.55 - (k - 3) * c * 0.36; } }
-      }
-      const el = tokenEl(id);
-      el.classList.toggle('no-anim', !animate);
-      el.style.transform = `translate(${x + ox}px, ${y + oy}px) translate(-50%, -50%)`;
-      const m = member(id);
-      el.style.setProperty('--av', colorOf(id));
-      el.textContent = [...(m?.name || '?')][0].toUpperCase();
-      el.title = m?.name || '';
-      el.classList.toggle('current', g.current === id);
-      el.classList.toggle('me', id === me());
-      el.classList.toggle('jailed', key === 'jail');
-    });
-  }
+  for (const [id, el] of G.tokens) if (!live.has(id)) { el.remove(); G.tokens.delete(id); G.at.delete(id); }
 }
 
-// Walk tokens along the board for new move events, one square at a time.
-function walk(events) {
-  for (const ev of events) {
-    if (ev.type !== 'move') continue;
-    app.walking = app.walking.then(async () => {
-      const steps = ev.forward ? (ev.to - ev.from + 40) % 40 : 0;
-      if (ev.via === 'roll' && steps > 0 && steps <= 12 && !app.calm) {
-        for (let k = 1; k <= steps; k++) {
-          app.shown.pos[ev.player] = (ev.from + k) % 40;
-          placeTokens(true);
-          tokenEl(ev.player).classList.remove('hop');
-          void tokenEl(ev.player).offsetWidth;
-          tokenEl(ev.player).classList.add('hop');
-          sfx.step(k === steps);
-          await sleep(k === steps ? 200 : 130);
-        }
-      } else {
-        app.shown.pos[ev.player] = ev.to;
-        placeTokens(true);
-        sfx.whoosh();
-        await sleep(450);
-      }
+// ---------------- hops and flights ----------------
+
+const LAND = .62;            // the share of a hop after which the counter touches down
+
+// Reduced motion: the same journey in a straight line.
+function slide(el, dx, dy, ms) {
+  const [shadow, body] = el.children;
+  const from = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  return Promise.all([
+    body.animate([{ transform: from }, { transform: 'none' }], { duration: ms, easing: 'ease-out' }).finished,
+    shadow.animate([{ transform: from }, { transform: 'none' }], { duration: ms, easing: 'ease-out' }).finished,
+  ]).catch(() => {});
+}
+
+// One hop: the counter leaves its square, lands on the next with a squash, and springs back.
+// Its shadow stays on the ground, shrinking while the counter is in the air.
+function hopAnim(el, dx, dy, lift, ms) {
+  const [shadow, body] = el.children;
+  const frames = [];
+  const shade = [];
+  const N = 6;
+  for (let i = 0; i <= N; i++) {
+    const p = i / N;
+    const up = Math.sin(Math.PI * p);
+    frames.push({
+      transform: `translate(${(dx * (1 - p)).toFixed(1)}px, ${(dy * (1 - p) - up * lift).toFixed(1)}px) scale(${(1 + .08 * up).toFixed(3)}, ${(1 + .14 * up).toFixed(3)})`,
+      offset: +(p * LAND).toFixed(3), easing: 'linear',
+    });
+    shade.push({
+      transform: `translate(${(dx * (1 - p)).toFixed(1)}px, ${(dy * (1 - p)).toFixed(1)}px) scale(${(1 - .4 * up).toFixed(3)})`,
+      opacity: +(.3 - .16 * up).toFixed(3), offset: +(p * LAND).toFixed(3), easing: 'linear',
     });
   }
+  frames.push({ transform: 'translate(0, 0) scale(1.2, .74)', offset: LAND + .1, easing: 'ease-out' });
+  frames.push({ transform: 'translate(0, 0) scale(.94, 1.08)', offset: LAND + .24, easing: 'ease-in-out' });
+  frames.push({ transform: 'none', offset: 1 });
+  shade.push({ transform: 'scale(1.25)', opacity: '.36', offset: LAND + .1 });
+  shade.push({ transform: 'none', opacity: '.3', offset: 1 });
+  return Promise.all([
+    body.animate(frames, { duration: ms, easing: 'linear' }).finished,
+    shadow.animate(shade, { duration: ms, easing: 'linear' }).finished,
+  ]).catch(() => {});
+}
+
+// "Go directly to Jail": a long, high arc across the board, landing hard.
+function flyAnim(el, dx, dy, lift, ms) {
+  const [shadow, body] = el.children;
+  const frames = [];
+  const shade = [];
+  const N = 8;
+  for (let i = 0; i <= N; i++) {
+    const p = i / N;
+    const up = Math.sin(Math.PI * p);
+    frames.push({
+      transform: `translate(${(dx * (1 - p)).toFixed(1)}px, ${(dy * (1 - p) - up * lift).toFixed(1)}px) scale(${(1 + .45 * up).toFixed(3)})`,
+      offset: +(p * .84).toFixed(3), easing: 'linear',
+    });
+    shade.push({
+      transform: `translate(${(dx * (1 - p)).toFixed(1)}px, ${(dy * (1 - p)).toFixed(1)}px) scale(${(1 - .7 * up).toFixed(3)})`,
+      opacity: +(.3 - .22 * up).toFixed(3), offset: +(p * .84).toFixed(3), easing: 'linear',
+    });
+  }
+  frames.push({ transform: 'translate(0, 0) scale(1.4, .6)', offset: .9, easing: 'ease-out' });
+  frames.push({ transform: 'none', offset: 1 });
+  shade.push({ transform: 'scale(1.4)', opacity: '.4', offset: .9 });
+  shade.push({ transform: 'none', opacity: '.3', offset: 1 });
+  return Promise.all([
+    body.animate(frames, { duration: ms, easing: 'linear' }).finished,
+    shadow.animate(shade, { duration: ms, easing: 'linear' }).finished,
+  ]).catch(() => {});
+}
+
+const tokenAnchor = id => G.tokens.get(id) || $(`#players [data-pid="${id}"]`) || null;
+const boardRect = () => $('#board').getBoundingClientRect();
+
+// The square something just happened to: one ring, one shower of sparks, then still.
+function pingTile(i, color) {
+  const el = $(`#board .tile[data-sq="${i}"]`);
+  if (!el) return;
+  el.classList.remove('ping');
+  void el.offsetWidth;
+  el.classList.add('ping');
+  if (!fxOn()) return;
+  const r = el.getBoundingClientRect();
+  vfx.shockwave(r.left + r.width / 2, r.top + r.height / 2, color, { from: 5, to: cell() * 1.7, width: 4, life: .45, alpha: .8 });
+  vfx.burst(r.left + r.width / 2, r.top + r.height / 2, ['#ffd23f', color, '#ffffff'], { n: 18, speed: 5, life: .7 });
+}
+
+const gain = (anchor, amount) => anchor && bubble(anchor, `+${money(amount)}`, 'good');
+const lose = (anchor, amount) => anchor && bubble(anchor, `−${money(amount)}`, 'bad');
+
+// A token goes to a square: one hop per square when it walks, an arc when a card sends it.
+// `bonus` is the salary for passing GO, said as the token goes by. Resolves once it has landed.
+async function goTo(ev, bonus) {
+  const id = ev.player;
+  const el = tokenEl(id);
+  const steps = ev.forward ? (ev.to - ev.from + 40) % 40 : 0;
+  const how = travel();
+  let from = pointOf(el);
+  const paid = () => {
+    if (!bonus || G.shown[id] !== 0) return;
+    gain(el, bonus.amount);
+    if (id === me()) sfx.coin();
+    bonus = null;
+  };
+  // The box goes to the square at once; the counter inside it makes the journey from where it
+  // stood (`from`), and lands where the box is.
+  const leg = async (at, ms, kind) => {
+    if (!at) return;
+    put(el, at.x, at.y, false);
+    const dx = from ? from[0] - at.x : 0;
+    const dy = from ? from[1] - at.y : 0;
+    if (dx || dy) {
+      if (how === 'calm') await slide(el, dx, dy, kind === 'fly' ? 240 : 130);
+      else await (kind === 'fly' ? flyAnim(el, dx, dy, cell() * 1.3, ms) : hopAnim(el, dx, dy, cell() * .45, ms));
+    }
+    from = [at.x, at.y];
+  };
+  el.classList.add('walking');
+  try {
+    if (steps > 0 && steps <= 12 && how !== 'still') {
+      const quick = G.pending > 5;   // much waiting: shorter hops
+      for (let k = 1; k <= steps; k++) {
+        G.shown[id] = (ev.from + k) % 40;
+        const at = spots().get(id);
+        placeTokens({ walker: id });
+        await leg(at, quick ? 95 : 165, 'hop');
+        sfx.step(k === steps);
+        paid();
+      }
+    } else {
+      G.shown[id] = ev.to;
+      const at = spots().get(id);
+      placeTokens({ walker: id });
+      if (how === 'full') sfx.whoosh();
+      await leg(at, 640, 'fly');
+      paid();
+    }
+  } finally { el.classList.remove('walking'); }
+}
+
+// ================================================================
+// dice and cards
+// ================================================================
+
+const PIPS = { 1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const dieHtml = n => Array.from({ length: 9 }, (_, k) => `<i${PIPS[n]?.includes(k + 1) ? ' class="on"' : ''}></i>`).join('');
+
+function setFaces(d) {
+  $$('#dice .die').forEach((el, k) => { el.innerHTML = dieHtml(d?.[k] || 0); });
+  $('#dice').setAttribute('aria-label', d ? t('dice.ariaValue', { a: d[0], b: d[1] }) : t('dice.aria'));
+}
+
+// The dice tumble and settle on what was rolled. Resolves once they have.
+function rollDice(d) {
+  const dice = $$('#dice .die');
+  const how = travel();
+  if (how === 'still') { setFaces(d); return Promise.resolve(); }
+  sfx.dice();
+  G.rolling = true;
+  const full = how === 'full' && G.pending < 8;
+  const ms = full ? 460 : 220;
+  let swaps = 0;
+  const spin = setInterval(() => {
+    if (++swaps > 6) return clearInterval(spin);
+    setFaces([1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
+  }, full ? 62 : 90);
+  const done = () => {
+    clearInterval(spin);
+    setFaces(d);
+    G.rolling = false;
+  };
+  if (!full) return new Promise(resolve => setTimeout(() => { done(); resolve(); }, ms));
+  const frames = [
+    { transform: 'translate(0, 0) rotate(0deg) scale(1)' },
+    { transform: 'translate(-5px, -14px) rotate(-160deg) scale(1.14)', offset: .35 },
+    { transform: 'translate(5px, -7px) rotate(-310deg) scale(.96)', offset: .7 },
+    { transform: 'translate(0, 0) rotate(-360deg) scale(1)' },
+  ];
+  return Promise.all(dice.map((el, i) => el.animate(frames, { duration: ms, delay: i * 40, easing: 'ease-out' }).finished.catch(() => {}))).then(done);
+}
+
+function hideCard() {
+  clearTimeout(G.cardTimer);
+  $('#card-pop').classList.add('hidden');
+}
+
+// A Chance or Community Chest card is read in the middle of the board. Resolves once it has
+// been up long enough to be read; it stays a while longer, until it is tapped.
+async function showCard(ev) {
+  const pop = $('#card-pop');
+  clearTimeout(G.cardTimer);
+  pop.className = `card-pop ${ev.deck}`;
+  pop.innerHTML = `<div class="cp-head">${esc(t(ev.deck === 'chance' ? 'deck.chance' : 'deck.chest'))}</div>
+    <p>${esc(t(`${ev.deck}.${ev.card}`))}</p><small>${esc(sh.nameOf(ev.player, false))}</small>`;
+  sfx.card();
+  // less long when it is my move to make: the card covers the buttons
+  G.cardTimer = setTimeout(hideCard, game()?.actor === me() ? 3400 : 5200);
+  if (travel() !== 'still') await sleep(1700);
+}
+
+// ================================================================
+// what happens at the table, one thing after the other
+// ================================================================
+// Rolls, walks and cards play in order, even when several events arrive at once. A new game
+// or a hidden tab drops whatever is queued.
+
+function dropQueue() {
+  G.gen++;
+  G.pending = 0;
+  G.chain = Promise.resolve();
+  G.rolling = false;
+}
+
+// Everyone stands where the server says they do
+function syncTokens() {
+  const g = game();
+  if (!g) return;
+  for (const p of g.players) G.shown[p.id] = p.pos;
+  placeTokens({ slide: false });
+}
+
+function play(events) {
+  const gen = G.gen;
+  const g = game();
+  const target = Object.fromEntries(g.players.map(p => [p.id, p.pos]));
+  const skip = new Set();
+  G.pending += events.length;
+  events.forEach((ev, i) => {
+    // the salary for passing GO follows the move that earned it: it is said on the way
+    let bonus = null;
+    const next = events[i + 1];
+    if (ev.type === 'move' && ev.forward && next?.type === 'collect' && next.reason === 'go' && next.player === ev.player) {
+      bonus = next;
+      skip.add(i + 1);
+    }
+    G.chain = G.chain.then(async () => {
+      G.pending--;
+      if (gen !== G.gen || skip.has(i)) return;
+      try { await animateEvent(ev, bonus, { prev: events[i - 1], next: events[i + 1] }); } catch (err) { console.warn(err); }
+    });
+  });
   // end exactly where the server says
-  app.walking = app.walking.then(() => {
-    const g = game();
-    if (!g) return;
-    for (const p of g.players) app.shown.pos[p.id] = p.pos;
-    placeTokens(true);
+  G.chain = G.chain.then(() => {
+    if (gen !== G.gen) return;
+    for (const [id, pos] of Object.entries(target)) G.shown[id] = pos;
+    placeTokens({ slide: false });
   });
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// ---------------- dice ----------------
-
-const PIPS = {
-  1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9],
-};
-function dieHtml(n) {
-  return Array.from({ length: 9 }, (_, k) => `<i${PIPS[n]?.includes(k + 1) ? ' class="on"' : ''}></i>`).join('');
-}
-function showDice(d, animate) {
-  const dice = $$('#dice .die');
-  if (!d) { dice.forEach(el => { el.innerHTML = dieHtml(0); }); return; }
-  if (!animate) { dice.forEach((el, k) => { el.innerHTML = dieHtml(d[k]); }); return; }
-  app.rolling = true;
-  sfx.dice();
-  let n = 0;
-  const spin = setInterval(() => {
-    dice.forEach(el => { el.innerHTML = dieHtml(1 + Math.floor(Math.random() * 6)); el.classList.add('rolling'); });
-    if (++n >= 7) {
-      clearInterval(spin);
-      dice.forEach((el, k) => { el.innerHTML = dieHtml(d[k]); el.classList.remove('rolling'); });
-      app.rolling = false;
-      if (d[0] === d[1]) bubble($('#dice'), t('bubble.doubles'), 'good');
+// `around` says what comes just before and just after in the same batch of events.
+async function animateEvent(ev, bonus, around = {}) {
+  if (!game()) return;
+  const mine = ev.player === me();
+  // a bill that will become a debt is said by the debt, not as if it had been paid
+  const unpaid = around.next?.type === 'debt' && around.next.player === ev.player;
+  switch (ev.type) {
+    case 'roll':
+      if (ev.forRent) return;
+      await rollDice(ev.dice);
+      if (ev.dice[0] === ev.dice[1]) bubble(tokenAnchor(ev.player), t('bubble.doubles'), 'good');
+      return;
+    case 'move': await goTo(ev, bonus); return;
+    case 'card': await showCard(ev); return;
+    case 'collect': gain(tokenAnchor(ev.player), ev.amount); if (mine) sfx.coin(); return;
+    case 'buy': case 'auctionWon': sfx.buy(); pingTile(ev.square, colorOf(ev.player)); return;
+    case 'rent': {
+      if (mine && unpaid) { sh.toast(t('toast.owedRent', { amount: money(ev.amount), name: sh.nameOf(ev.owner, false), square: sqName(ev.square) }), 'error', 4000); return; }
+      lose(tokenAnchor(ev.player), ev.amount);
+      setTimeout(() => gain(tokenAnchor(ev.owner), ev.amount), 350);
+      if (mine) {
+        sh.toast(t('toast.paidRent', { amount: money(ev.amount), name: sh.nameOf(ev.owner, false), square: sqName(ev.square) }), 'info', 3500);
+        sfx.cash();
+        if (fxOn()) vfx.shake($('#center-panel'), .6);
+      } else if (ev.owner === me()) {
+        sh.toast(t('toast.gotRent', { amount: money(ev.amount), name: sh.nameOf(ev.player, false), square: sqName(ev.square) }), 'good', 3500);
+        sfx.cash();
+      }
+      return;
     }
-  }, 70);
+    case 'tax': if (!unpaid) lose(tokenAnchor(ev.player), ev.amount); if (mine) sfx.cash(); return;
+    case 'jail': sfx.jail(); await goTo({ ...ev, to: 10, forward: false }, null); bubble(tokenAnchor(ev.player), t('bubble.jail'), 'bad'); return;
+    case 'speeding': bubble(tokenAnchor(ev.player), t('bubble.speeding'), 'bad'); return;
+    case 'jailFree': bubble(tokenAnchor(ev.player), t('bubble.free'), 'good'); return;
+    case 'build': case 'sell': sfx.build(); pingTile(ev.square, colorOf(ev.player)); return;
+    case 'mortgage': case 'unmortgage': if (mine) sfx.coin(); return;
+    case 'auction': sfx.gavel(); pingTile(ev.square, '#8a8a8a'); return;
+    // a bid is shown where you are looking: over the top bid while the auction sheet is open,
+    // else on the bidder's cash (the list is behind the sheet, and its label would land on the buttons)
+    case 'bid': sfx.tick(); bubble($('#modal-auction:not(.hidden) .auction-high') || $(`#players [data-pid="${ev.player}"] .pl-cash`), money(ev.amount)); return;
+    case 'debt':
+      if (mine) {
+        sfx.error();
+        vibrate([60, 40, 60]);
+        // after a rent, that already said the amount and to whom
+        if (!(around.prev?.type === 'rent' && around.prev.player === ev.player)) sh.toast(t('toast.debt', { amount: money(ev.amount) }), 'error', 4000);
+      }
+      return;
+    case 'paid':
+      lose(tokenAnchor(ev.player), ev.amount);
+      if (ev.to && ev.to !== 'pot') gain(tokenAnchor(ev.to), ev.amount);
+      if (mine) sfx.cash();
+      return;
+    case 'bankrupt':
+      if (mine) sfx.lose();
+      sh.toast(t('toast.bankrupt', { name: sh.nameOf(ev.player, false) }), 'error', 4000);
+      return;
+    case 'tradeOffer': if (ev.target === me()) { sfx.turn(); vibrate(80); } return;
+    case 'tradeDone': sfx.buy(); sh.toast(t('toast.tradeDone', { a: sh.nameOf(ev.player, false), b: sh.nameOf(ev.target, false) }), 'good'); return;
+    case 'tradeDeclined': if (ev.target === me()) sh.toast(t('toast.tradeDeclined', { name: sh.nameOf(ev.player, false) }), 'info'); return;
+    case 'turn':
+      if (mine) {
+        sfx.turn();
+        vibrate(50);
+        if (document.hidden) document.title = t('title.yourTurn');
+      }
+      return;
+    case 'timeout': if (mine) sh.toast(t('toast.timeout'), 'info'); return;
+    case 'gameOver': {
+      if (ev.winner === me()) {
+        sfx.win();
+        if (fxOn()) { vfx.shout(t('fx.youWin'), { color: '#ffd23f', glow: '#ffd23f', at: boardRect() }); vfx.confetti(5000); vfx.fireworks(3500); }
+      } else {
+        sfx.lose();
+        if (fxOn() && ev.winner) vfx.shout(t('fx.winner', { name: sh.nameOf(ev.winner, false) }), { size: .55, at: boardRect() });
+      }
+      return;
+    }
+    default: return;
+  }
+}
+
+function describe(ev) {
+  const name = id => esc(sh.nameOf(id, false));
+  const p = {
+    name: name(ev.player),
+    target: ev.target ? name(ev.target) : '',
+    owner: ev.owner ? name(ev.owner) : '',
+    square: ev.square != null ? esc(sqName(ev.square)) : '',
+    to: typeof ev.to === 'number' ? esc(sqName(ev.to)) : ev.to === 'pot' ? esc(t('thePot')) : ev.to ? name(ev.to) : esc(t('theBank')),
+    amount: (ev.amount ?? ev.price) != null ? money(ev.amount ?? ev.price) : '',
+    dice: ev.dice ? ev.dice.join(' + ') : '',
+    total: ev.dice ? ev.dice[0] + ev.dice[1] : 0,
+    card: ev.card != null ? esc(t(`${ev.deck}.${ev.card}`)) : '',
+    deck: ev.deck ? esc(t(ev.deck === 'chance' ? 'deck.chance' : 'deck.chest')) : '',
+    houses: ev.houses,
+    reason: ev.reason,
+    how: ev.how,
+    tries: ev.tries,
+    heir: Boolean(ev.to),
+    winner: ev.winner ? (ev.winner === me() ? esc(t('you')) : name(ev.winner)) : '',
+    me: ev.player === me(),
+  };
+  const key = `ev.${ev.type}`;
+  return has(key) ? t(key, p) : null;
+}
+
+// What's worth a line in the middle of the board (the log has everything).
+const STORY = new Set(['roll', 'buy', 'decline', 'rent', 'tax', 'card', 'jail', 'jailFree', 'speeding', 'auction', 'auctionWon', 'build', 'sell', 'mortgage', 'paid', 'bankrupt', 'tradeOffer', 'tradeDone', 'collect']);
+const MARK = { auction: 'gavel', auctionNone: 'gavel', gameOver: 'trophy' };
+
+function renderStory() {
+  const html = G.story.map(s => `<li>${s.dot ? `<i class="dot" style="--pc:${s.dot}"></i>` : s.mark ? gi(s.mark) : ''}<span>${s.html}</span></li>`).join('');
+  setHtml($('#story'), html);
+}
+
+function logEvent(ev, keep = true) {
+  if (keep) {
+    G.logEvents.push(ev);
+    if (G.logEvents.length > 300) G.logEvents.shift();
+  }
+  const text = describe(ev);
+  if (!text) return;
+  if (STORY.has(ev.type) && !ev.forRent) {
+    G.story.push({ seq: ev.seq, html: text, dot: ev.player ? colorOf(ev.player) : '', mark: MARK[ev.type] || '' });
+    if (G.story.length > 4) G.story.shift();
+    renderStory();
+  }
+  sh.logLine(text, ev.player ? { dot: colorOf(ev.player) } : { mark: MARK[ev.type] ? gi(MARK[ev.type]) : '' });
 }
 
 // ================================================================
 // game rendering
 // ================================================================
 
-function renderGame(s, prev) {
+function forget() {
+  Object.assign(G, { gameId: null, lastSeq: 0, logEvents: [], story: [], shown: {}, deed: null, sheet: null, trade: null, auctionSeen: null, offerSeen: null, resultsKey: null, boardSig: '' });
+  G.tokens.forEach(el => el.remove());
+  G.tokens.clear();
+  G.at.clear();
+  hideCard();
+  for (const id of ['story', 'players', 'my-props', 'side-info', 'acts']) document.getElementById(id).innerHTML = '';
+  setText($('#my-cash'), '');
+}
+
+function renderState(s) {
   const g = s.game;
-  const fresh = g.id !== app.gameId;
-  if (fresh) {
-    app.gameId = g.id;
-    app.lastSeq = 0;
-    app.shown.pos = {};
-    app.walking = Promise.resolve();
-    app.logEvents = [];
-    app.story = [];
-    $('#log-list').innerHTML = '';
-    boardSig = '';
-    if (!$('#board .tile')) buildBoard();
-    closeModal('results');
-    app.resultsKey = null;
-    requestAnimationFrame(layoutBoard);
+  // another room (or the same one joined again): nothing of the old game carries over
+  if (sh.session !== G.room) {
+    G.room = sh.session;
+    forget();
+    sh.clearLog();
   }
-  $('#g-code').textContent = s.code;
-  const boot = app.booting || fresh;
-  const news = g.events.filter(e => e.seq > app.lastSeq);
-  app.lastSeq = Math.max(app.lastSeq, ...g.events.map(e => e.seq), 0);
+  if (!g) {
+    if (G.gameId) {
+      dropQueue();
+      forget();
+      for (const m of ['results', 'deed', 'player', 'auction', 'trade', 'offer', 'intro']) sh.closeModal(m);
+    }
+    return;
+  }
+
+  const boot = sh.app.booting;   // the first state after (re)connecting plays nothing
+  const fresh = G.gameId !== g.id;
+  if (fresh) {
+    G.gameId = g.id;
+    G.lastSeq = 0;
+    if (!boot) { G.logEvents = []; sh.clearLog(); }
+    G.story = [];
+    $('#story').innerHTML = '';
+    G.resultsKey = null;
+    G.auctionSeen = G.offerSeen = null;
+    for (const m of ['results', 'auction', 'trade', 'offer']) sh.closeModal(m);
+    if (G.deed !== null && g.owner[G.deed] !== me()) sh.closeModal('deed');
+  }
+  renderGame(s, g, boot, fresh);
+}
+
+function renderGame(s, g, boot, fresh) {
+  const news = g.events.filter(e => e.seq > G.lastSeq);
+  G.lastSeq = Math.max(G.lastSeq, ...g.events.map(e => e.seq), 0);
+  for (const ev of news) logEvent(ev);
+
+  if (boot || fresh || document.hidden) {
+    // the board as it is
+    dropQueue();
+    hideCard();
+    syncTokens();
+    setFaces(g.dice);
+    // what happened while the page was hidden: only what is said to me
+    for (const ev of news) if (ev.type === 'turn' && ev.player === me() && document.hidden) document.title = t('title.yourTurn');
+  } else play(news);
 
   renderBoard(g);
-  for (const ev of news) logEvent(ev);
-  if (boot) {
-    for (const p of g.players) app.shown.pos[p.id] = p.pos;
-    placeTokens(false);
-    showDice(g.dice, false);
-  } else {
-    walk(news);
-    for (const ev of news) animateEvent(ev, g);
-  }
   renderPlayers(g);
   renderMine(g);
   renderSideInfo(g);
   renderCenter(g);
   renderAuction(g);
   renderOffer(g);
-  if (app.deed !== null && isOpen('deed')) renderDeed(app.deed);
-  if (app.sheet && isOpen('player')) renderSheet(app.sheet);
-  if (isOpen('trade')) renderTradeComposer();
-  renderStory();
+  if (G.deed !== null && sh.isOpen('deed')) renderDeed(G.deed);
+  if (G.sheet && sh.isOpen('player')) renderSheet(G.sheet);
+  if (sh.isOpen('trade')) renderTradeComposer();
   startTimer();
   maybeShowResults(g, boot);
-  if (fresh && g.phase === 'play' && playerOf(me()) && !store.get('introSeen', false)) {
-    store.set('introSeen', true);
+  if (document.hidden) document.title = g.actor === me() && g.phase === 'play' ? t('title.yourTurn') : t('title.page');
+  if (fresh && !boot && inGame() && !store.get('mono.introSeen', false)) {
+    store.set('mono.introSeen', true);
     showIntro();
   }
-  void prev;
 }
+
+// A quiet redraw (nothing replays): after the language changed
+function redraw() {
+  const s = sh.state;
+  if (!s?.game) return;
+  const was = sh.app.booting;
+  sh.app.booting = true;
+  renderState(s);
+  sh.app.booting = was;
+}
+
+// ---------------- the middle of the board ----------------
+
+const debtTo = d => (d.to ? sh.nameOf(d.to) : t('theBank'));
 
 function stepText(g) {
   const cur = g.current;
-  if (g.debt) return t(g.debt.player === me() ? 'status.youOwe' : 'status.owes', { name: nameOf(g.debt.player), amount: money(g.debt.amount), to: debtTo(g.debt) });
+  const meP = playerOf(me());
+  if (g.debt) return t(g.debt.player === me() ? 'status.youOwe' : 'status.owes', { name: sh.nameOf(g.debt.player, false), amount: money(g.debt.amount), to: debtTo(g.debt) });
   if (g.auction) return t('status.auction', { square: sqName(g.auction.square) });
   if (cur === me()) {
-    if (g.step === 'roll') return playerOf(me()).jailed ? t('status.jailChoice', { n: playerOf(me()).jailTurns + 1 }) : t('status.yourRoll');
+    if (g.step === 'roll') return meP.jailed ? t('status.jailChoice', { n: meP.jailTurns + 1 }) : t('status.yourRoll');
     if (g.step === 'buy') return t('status.youLanded', { square: sqName(g.offer) });
     return t('status.youDone');
   }
-  if (g.step === 'buy') return t('status.deciding', { name: nameOf(cur), square: sqName(g.offer) });
-  return t(g.step === 'roll' ? 'status.rolling' : 'status.finishing', { name: nameOf(cur) });
+  if (g.step === 'buy') return t('status.deciding', { name: sh.nameOf(cur, false), square: sqName(g.offer) });
+  return t(g.step === 'roll' ? 'status.rolling' : 'status.finishing', { name: sh.nameOf(cur, false) });
 }
-const debtTo = d => (d.to && d.to !== 'pot' ? nameOf(d.to) : t('theBank'));
 
 // One sentence on what the choice in front of you means. Returns HTML.
 function explain(g) {
   const meP = playerOf(me());
   if (!meP || meP.bankrupt) return esc(t('explain.watching'));
-  if (g.debt) return g.debt.player === me() ? esc(t(g.debt.canCover ? 'hint.debt' : 'hint.debtHopeless')) : esc(t('explain.wait', { name: nameOf(g.debt.player) }));
+  if (g.debt) {
+    if (g.debt.player !== me()) return esc(t('explain.wait', { name: sh.nameOf(g.debt.player, false) }));
+    // what to do comes first
+    return g.debt.canCover === false ? `<b>${esc(t('hint.debtHopeless'))}</b>` : esc(t('hint.debt'));
+  }
   if (g.auction) return esc(t('explain.auction'));
-  if (g.current !== me()) return esc(t('explain.wait', { name: nameOf(g.current) }));
+  if (g.current !== me()) return esc(t('explain.wait', { name: sh.nameOf(g.current, false) }));
   if (g.step === 'roll') return esc(t(meP.jailed ? 'explain.jail' : g.doubles ? 'explain.doubles' : 'explain.roll'));
   if (g.step === 'buy') {
     const sq = SQ[g.offer];
     const rent = sq.type === 'street' ? money(sq.rents[0]) : sq.type === 'rail' ? money(25) : '';
     const why = t(`explain.buy.${sq.type}`, { square: sqName(g.offer), price: money(sq.price), rent });
-    const alt = g.settings.auctions ? t('explain.orAuction') : t('explain.orSkip');
-    const poor = g.canBuy ? '' : ` <b>${esc(t('hint.raise'))}</b>`;
-    return `${esc(why)} ${esc(alt)}${poor}`;
+    if (!g.canBuy) return `<b>${esc(t('hint.raise'))}</b> ${esc(why)}`;
+    return `${esc(why)} ${esc(t(g.settings.auctions ? 'explain.orAuction' : 'explain.orSkip'))}`;
   }
   const canBuild = Object.values(GROUP_SQ).some(list => SQ[list[0]].type === 'street' && list.every(i => g.owner[i] === me()) && list.some(i => g.houses[i] < 5));
   return esc(t(canBuild ? 'explain.doneBuild' : 'explain.done'));
 }
 
-function showIntro() {
-  const meP = playerOf(me());
-  $('#intro-you').innerHTML = meP
-    ? `<span class="token-demo" style="--av:${colorOf(me())}">${esc([...(member(me())?.name || '?')][0].toUpperCase())}</span>${esc(t('intro.you'))}`
-    : '';
-  openModal('intro');
+// a button of the middle of the board: its mark, then its words
+function btn(act, label, { cls = '', disabled = false, mark = '', title = '' } = {}) {
+  return `<button class="btn ${cls}" type="button" data-act="${act}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${mark ? markOf(mark) : ''}<span>${esc(label)}</span></button>`;
 }
 
 function renderCenter(g) {
   const meP = playerOf(me());
   const playing = g.phase === 'play';
   const cur = g.current;
-  $('#turn-line').innerHTML = playing && cur
-    ? `<span class="dot" style="background:${colorOf(cur)}"></span>${esc(cur === me() ? t('turn.yours') : t('turn.theirs', { name: nameOf(cur) }))}`
-    : esc(t('turn.over'));
-  $('#status').textContent = playing ? stepText(g) : (g.winner ? t('status.winner', { name: nameOf(g.winner) }) : '');
-  $('#explain').innerHTML = playing ? explain(g) : '';
+  const mineTurn = playing && cur === me();
 
-  const btns = [];
-  const b = (action, label, cls = '', disabled = false, title = '') => btns.push(`<button class="btn ${cls}" data-act="${action}"${disabled ? ' disabled' : ''}${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</button>`);
-  if (!playing) {
-    b('results', t('btn.results'), 'primary');
-  } else if (g.debt?.player === me()) {
-    b('payDebt', t('btn.pay', { amount: money(g.debt.amount) }), 'primary', meP.cash < g.debt.amount);
-    b('bankrupt', t('btn.bankrupt'), 'danger');
-  } else if (g.auction) {
-    if (meP && !meP.bankrupt) b('openAuction', t('btn.openAuction'), 'primary');
-  } else if (cur === me() && !g.debt) {
-    if (g.canUseCard) b('jailCard', t('btn.useCard'));
-    if (g.canPayJail) b('payJail', t('btn.payJail', { amount: money(50) }));
-    if (g.canRoll) b('roll', meP.jailed ? t('btn.rollDoubles') : t('btn.roll'), 'primary big-roll');
-    if (g.step === 'buy') {
-      const price = SQ[g.offer].price;
-      b('buy', t('btn.buy', { amount: money(price) }), 'primary', !g.canBuy, g.canBuy ? '' : t('hint.raise'));
-      b('decline', g.settings.auctions ? t('btn.auction') : t('btn.skip'));
-      b('deed', t('btn.deed'), 'ghost');
-    }
-    if (g.canEnd) b('endTurn', t('btn.endTurn'), 'primary');
+  const line = playing && cur ? `<i class="dot" style="--pc:${colorOf(cur)}"></i><span>${esc(cur === me() ? t('turn.yours') : t('turn.theirs', { name: sh.nameOf(cur, false) }))}</span>` : esc(t('turn.over'));
+  const lineEl = $('#turn-line');
+  if (lineEl.dataset.html !== line) { lineEl.dataset.html = line; lineEl.innerHTML = line; }
+
+  const statusEl = $('#status');
+  const status = playing ? stepText(g) : (g.winner ? t('status.winner', { name: sh.nameOf(g.winner, false) }) : '');
+  // someone else is playing: the main line is what they are doing, said quietly
+  statusEl.classList.toggle('quiet', playing && g.actor !== me());
+  setText(statusEl, status);
+  // the same advice goes to both places that can show it: the middle of the board, and the
+  // line under it. Only one is on screen (css says which)
+  const why = playing ? explain(g) : '';
+  for (const el of [$('#explain'), $('#hint')]) {
+    if (el.dataset.html !== why) { el.dataset.html = why; el.innerHTML = why; }
   }
-  const t2 = g.trade;
-  if (t2 && t2.from === me()) btns.push(`<button class="btn ghost sm" data-act="tradeCancel">${esc(t('btn.cancelOffer', { name: nameOf(t2.to) }))}</button>`);
-  else if (t2 && t2.to === me()) btns.push(`<button class="btn warn sm" data-act="openOffer">${esc(t('btn.seeOffer', { name: nameOf(t2.from) }))}</button>`);
-  const html = btns.join('');
-  const box = $('#actions');
-  if (box.innerHTML !== html) box.innerHTML = html;
 
-  // the deed of the square on offer peeks out
-  const hint = g.debt?.player === me() ? t(g.debt.canCover ? 'hint.debt' : 'hint.debtHopeless') : '';
-  box.dataset.hint = hint;
-  $('#center-panel').classList.toggle('my-turn', playing && (g.actor === me()));
+  // what can be done now: the main thing first and wide, the rest side by side
+  const main = [];
+  const rest = [];
+  const lead = { cls: 'primary' };
+  if (!playing) main.push(btn('results', t('btn.results'), { ...lead, mark: 'trophy' }));
+  else if (g.debt?.player === me()) {
+    // nothing left to sell or mortgage: there is one thing left to do
+    if (g.debt.canCover === false) main.push(btn('bankrupt', t('btn.bankrupt'), { cls: 'danger' }));
+    else {
+      main.push(btn('payDebt', t('btn.pay', { amount: money(g.debt.amount) }), { ...lead, disabled: meP.cash < g.debt.amount }));
+      rest.push(btn('bankrupt', t('btn.bankrupt'), { cls: 'danger' }));
+    }
+  } else if (g.auction) {
+    if (meP && !meP.bankrupt && !g.auction.out.includes(me())) main.push(btn('openAuction', t('btn.openAuction'), { ...lead, mark: 'gavel' }));
+  } else if (mineTurn && !g.debt) {
+    if (g.canRoll) main.push(btn('roll', t(meP.jailed ? 'btn.rollDoubles' : 'btn.roll'), { ...lead, mark: 'dice' }));
+    if (g.canUseCard) rest.push(btn('jailCard', t('btn.useCard'), { mark: 'ticket' }));
+    if (g.canPayJail) rest.push(btn('payJail', t('btn.payJail', { amount: money(50) })));
+    if (g.step === 'buy') {
+      main.push(btn('buy', t('btn.buy', { amount: money(SQ[g.offer].price) }), { ...lead, disabled: !g.canBuy }));
+      rest.push(btn('decline', t(g.settings.auctions ? 'btn.auction' : 'btn.skip')));
+      rest.push(btn('deed', t('btn.deed'), { cls: 'ghost' }));
+    }
+    if (g.canEnd) main.push(btn('endTurn', t('btn.endTurn'), lead));
+  }
+  const tr = g.trade;
+  if (tr && tr.from === me()) rest.push(btn('tradeCancel', t('btn.cancelOffer'), { cls: 'ghost' }));
+  else if (tr && tr.to === me()) rest.push(btn('openOffer', t('btn.seeOffer', { name: sh.nameOf(tr.from, false) }), { cls: 'on', mark: 'swap' }));
+  setHtml($('#acts'), [...main, ...rest].join(''));
+
+  $('#center-panel').classList.toggle('my-turn', mineTurn);
 }
+
+// ---------------- under the board ----------------
 
 function renderPlayers(g) {
-  const order = g.players;
-  $('#players').innerHTML = order.map(p => {
-    const m = member(p.id);
+  const html = g.players.map(p => {
+    const m = sh.member(p.id);
     const props = g.owner.map((o, i) => (o === p.id ? i : -1)).filter(i => i >= 0);
-    const chips = props.map(i => `<i style="--g:${GROUP_COLOR[SQ[i].group]}"${g.mortgaged[i] ? ' class="mort"' : ''}></i>`).join('');
-    const cls = ['pl', g.current === p.id && g.phase === 'play' ? 'current' : '', p.bankrupt ? 'out' : '', p.id === me() ? 'me' : ''].join(' ');
+    const chips = props.map(i => `<i class="sw${g.mortgaged[i] ? ' mort' : ''}" style="--g:${hexOfGroup(groupOf(i))}"></i>`).join('');
     const tags = [
-      p.jailed ? `<span class="tag" title="${esc(t('tag.jail'))}">🔒</span>` : '',
-      p.jailCards ? `<span class="tag" title="${esc(t('tag.jailCard'))}">🎫${p.jailCards > 1 ? `×${p.jailCards}` : ''}</span>` : '',
-      m && !m.connected && !m.isBot ? `<span class="tag off">${t('tag.away')}</span>` : '',
-      p.bankrupt ? `<span class="tag off">${t('tag.bankrupt')}</span>` : '',
-      voiceTag(m),
+      p.id === me() ? `<span class="tag you">${esc(t('tag.you'))}</span>` : '',
+      p.jailed ? `<span class="tag">${icon('lock')}${esc(t('tag.jail'))}</span>` : '',
+      p.jailCards ? `<span class="tag" title="${esc(t('tag.jailCard'))}">${gi('ticket')}×${p.jailCards}</span>` : '',
+      p.bankrupt ? `<span class="tag off">${esc(t('tag.bankrupt'))}</span>` : '',
+      m && !m.connected && !m.isBot ? `<span class="tag off">${esc(t('tag.away'))}</span>` : '',
+      sh.voiceTag(m),
     ].join('');
-    return `<button class="${cls}" data-pid="${p.id}" style="--pc:${colorOf(p.id)}">
+    const where = p.bankrupt || p.jailed ? '' : esc(t('where.on', { square: sqName(p.pos) }));
+    return `<button class="pl${g.phase === 'play' && g.current === p.id ? ' current' : ''}${p.bankrupt ? ' out' : ''}" type="button" data-pid="${p.id}">
       ${avatarHtml(m)}
-      <span class="pl-main"><span class="pl-name">${esc(m?.name ?? '?')}${p.id === me() ? ` <small>(${esc(t('you'))})</small>` : ''}</span>
-      <span class="pl-where">${p.bankrupt ? '' : p.jailed ? `🔒 ${esc(t('where.jail'))}` : `📍 ${esc(sqName(p.pos))}`}</span>
-      <span class="pl-props">${chips}</span></span>
-      <span class="pl-money"><b>${money(p.cash)}</b><small>${esc(t('worth', { amount: money(p.worth) }))}</small></span>
-      <span class="pl-tags">${tags}</span>
+      <span class="pl-name"><b>${esc(m?.name ?? '?')}</b>${tags}</span>
+      <span class="pl-cash">${p.bankrupt ? '' : money(p.cash)}${p.bankrupt ? '' : `<small>${esc(t('worth', { amount: money(p.worth) }))}</small>`}</span>
+      <span class="pl-where">${p.jailed ? `${icon('lock')}${esc(t('where.jail'))}` : where}</span>
+      <span class="pl-props">${chips}</span>
     </button>`;
   }).join('');
-  for (const p of order) if (voice.isSpeaking(p.id)) $(`#players [data-pid="${p.id}"]`)?.setAttribute('data-speaking', '');
+  setHtml($('#players'), html);
+  for (const p of g.players) if (sh.voice.isSpeaking(p.id)) $(`#players [data-pid="${p.id}"]`)?.setAttribute('data-speaking', '');
+  // the trade button is there when a trade is possible
+  $('#btn-trade').classList.toggle('hidden', !canTrade());
 }
 
+const chipHtml = (i, g) => `<button class="pchip${g.mortgaged[i] ? ' mort' : ''}" type="button" data-deed="${i}">
+  <span class="pc-name">${esc(sqName(i))}</span>
+  <span class="pc-bld">${g.houses[i] ? bldHtml(g.houses[i]) : ''}${g.mortgaged[i] ? `<em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</span></button>`;
+
+// The properties of one colour, as a rack: the colour on top, the streets under it
+function groupHtml(gr, list, g) {
+  const total = GROUP_SQ[gr].length;
+  const full = list.length === total;
+  const street = SQ[list[0]].type === 'street';
+  return `<div class="group g-${gr}">
+    <div class="g-band"><span>${list.length} / ${total}</span>${full ? `<span>${street ? `<span class="tag">${esc(t('side.canBuild'))}</span>` : esc(t('side.allOf'))}</span>` : ''}</div>
+    <div class="g-props">${list.map(i => chipHtml(i, g)).join('')}</div>
+  </div>`;
+}
+
+const propsOf = (g, id) => g.owner.map((o, i) => (o === id ? i : -1)).filter(i => i >= 0);
+
 function renderMine(g) {
-  const mine = g.owner.map((o, i) => (o === me() ? i : -1)).filter(i => i >= 0);
   const meP = playerOf(me());
-  $('#my-worth').textContent = meP ? t('worth', { amount: money(meP.worth) }) : '';
-  if (!mine.length) { $('#my-props').innerHTML = `<p class="muted small">${esc(t(meP ? 'side.noProps' : 'side.watching'))}</p>`; return; }
-  const groups = {};
-  for (const i of mine) (groups[SQ[i].group] ||= []).push(i);
-  $('#my-props').innerHTML = Object.entries(groups).map(([gr, list]) => {
-    const full = list.length === GROUP_SQ[gr].length;
-    return `<div class="pgroup${full ? ' full' : ''}" style="--g:${GROUP_COLOR[gr]}">
-      ${list.map(i => `<button class="pchip${g.mortgaged[i] ? ' mort' : ''}" data-deed="${i}">
-        <span class="pc-name">${esc(sqName(i))}</span>
-        <span class="pc-bld">${g.houses[i] === 5 ? '🏨' : '🏠'.repeat(g.houses[i])}${g.mortgaged[i] ? `<em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</span>
-      </button>`).join('')}
-      ${full ? `<span class="pg-tag">${esc(t(gr === 'rail' || gr === 'util' ? 'side.allOf' : 'side.canBuild'))}</span>` : ''}
-    </div>`;
-  }).join('');
+  const mine = propsOf(g, me());
+  setText($('#my-cash'), meP && !meP.bankrupt ? money(meP.cash) : '');
+  if (!mine.length) {
+    setHtml($('#my-props'), `<p class="empty-props">${gi('house')}${esc(t(meP && !meP.bankrupt ? 'side.noProps' : 'side.watching'))}</p>`);
+    return;
+  }
+  const groups = new Map();
+  for (const i of mine) {
+    const gr = groupOf(i);
+    if (!groups.has(gr)) groups.set(gr, []);
+    groups.get(gr).push(i);
+  }
+  setHtml($('#my-props'), [...groups].map(([gr, list]) => groupHtml(gr, list, g)).join(''));
 }
 
 function renderSideInfo(g) {
-  const bits = [`<span>🏠 ${g.bank.houses}</span><span>🏨 ${g.bank.hotels}</span>`];
-  if (g.settings.freeParking) bits.push(`<span title="${esc(t('set.freeParking'))}">🅿️ ${money(g.pot)}</span>`);
-  if (g.trade && g.trade.from !== me() && g.trade.to !== me()) bits.push(`<span>🤝 ${esc(t('side.trading', { a: nameOf(g.trade.from), b: nameOf(g.trade.to) }))}</span>`);
-  $('#side-info').innerHTML = bits.join('');
+  const bits = [
+    `<li>${HOUSE}${esc(t('side.houses', { n: g.bank.houses }))}</li>`,
+    `<li>${HOTEL}${esc(t('side.hotels', { n: g.bank.hotels }))}</li>`,
+  ];
+  if (g.settings.freeParking) bits.push(`<li>${gi('coins')}${esc(t('side.pot', { amount: money(g.pot) }))}</li>`);
+  if (g.trade) bits.push(`<li>${icon('swap')}${esc(t('side.trading', { a: sh.nameOf(g.trade.from, false), b: sh.nameOf(g.trade.to, false) }))}</li>`);
+  setHtml($('#side-info'), bits.join(''));
 }
 
-// countdowns: turn timer, auction clock, time limit
+// ---------------- clocks ----------------
+
 function startTimer() {
-  cancelAnimationFrame(app.timerRaf);
+  cancelAnimationFrame(G.timerRaf);
   const tick = () => {
     const g = game();
-    if (!g) return;
-    const n = now();
+    if (!g || document.body.dataset.screen !== 'game') return;   // the loop ends with the game
     const bar = $('#timer');
     const limit = g.settings.turnTimer;
-    if (g.phase === 'play' && limit && !g.auction && g.actor) {
-      const left = Math.max(0, g.turnStartedAt + limit * 1000 - n);
+    if (g.phase === 'play' && limit && g.actor && !g.auction) {
+      const left = Math.max(0, g.turnStartedAt + limit * 1000 - now());
       bar.classList.remove('hidden');
       bar.firstElementChild.style.width = `${(left / (limit * 1000)) * 100}%`;
       bar.classList.toggle('low', left < 8000);
       const sec = Math.ceil(left / 1000);
-      if (g.actor === me() && sec <= 5 && sec > 0 && sec !== app.lastTickSec) { app.lastTickSec = sec; sfx.tick(); }
-    } else bar.classList.add('hidden');
+      if (g.actor === me() && sec <= 5 && sec > 0 && sec !== G.lastTickSec && !document.hidden) { G.lastTickSec = sec; sfx.tick(); }
+    } else { bar.classList.add('hidden'); G.lastTickSec = -1; }
     if (g.auction) {
-      const a = g.auction;
-      const left = Math.max(0, a.endsAt - n);
+      const left = Math.max(0, g.auction.endsAt - now());
       const el = $('#auction-clock');
       if (el) {
         el.firstElementChild.style.width = `${Math.min(100, (left / 10000) * 100)}%`;
-        el.dataset.left = `${Math.ceil(left / 1000)}s`;
+        el.classList.toggle('low', left < 4000);
+        const label = t('auction.aria', { n: Math.ceil(left / 1000) });
+        if (el.dataset.left !== label) { el.dataset.left = label; el.setAttribute('aria-label', label); }
       }
     }
-    const clock = $('#g-clock');
-    if (g.endsAt && g.phase === 'play') {
-      const left = Math.max(0, g.endsAt - n);
-      const mm = Math.floor(left / 60000);
-      const ss = String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
-      clock.textContent = left ? t('clock.left', { time: `${mm}:${ss}` }) : t('clock.lastTurn');
+    // the game's own clock, in the top bar
+    const clock = $('#g-round');
+    if (g.phase === 'play' && g.endsAt) {
+      const left = Math.max(0, g.endsAt - now());
+      const text = t('clock.left', { time: `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}` });
+      setHtml(clock, `${icon('clock')}${esc(left ? text : t('clock.lastTurn'))}`);
       clock.classList.toggle('low', left < 120000);
-    } else clock.textContent = g.phase === 'play' ? t('clock.noLimit') : '';
-    app.timerRaf = requestAnimationFrame(tick);
+    } else { setHtml(clock, esc(g.phase === 'play' ? t('clock.noLimit') : '')); clock.classList.remove('low'); }
+    G.timerRaf = requestAnimationFrame(tick);
   };
-  tick();
-}
-function stopTimer() { cancelAnimationFrame(app.timerRaf); }
-
-// ================================================================
-// events: sounds, bubbles, card pop-ups
-// ================================================================
-
-const tokenAnchor = id => $(`#tokens [data-token="${id}"]`) || $(`#players [data-pid="${id}"]`);
-const playerAnchor = id => $(`#players [data-pid="${id}"] .pl-money`) || tokenAnchor(id);
-
-function animateEvent(ev, g) {
-  const mine = ev.player === me();
-  switch (ev.type) {
-    case 'roll':
-      if (!ev.forRent) showDice(ev.dice, true);
-      break;
-    case 'collect':
-      setTimeout(() => bubble(playerAnchor(ev.player), `+${money(ev.amount)}`, 'good'), ev.reason === 'go' ? 600 : 0);
-      if (mine) sfx.coin();
-      break;
-    case 'buy':
-    case 'auctionWon':
-      sfx.buy();
-      flashTile(ev.square);
-      break;
-    case 'rent':
-      if (mine) toast(t('toast.paidRent', { amount: money(ev.amount), name: nameOf(ev.owner), square: sqName(ev.square) }), 'error', 3500);
-      else if (ev.owner === me()) toast(t('toast.gotRent', { amount: money(ev.amount), name: nameOf(ev.player), square: sqName(ev.square) }), 'good', 3500);
-      bubble(playerAnchor(ev.player), `−${money(ev.amount)}`, 'bad');
-      setTimeout(() => bubble(playerAnchor(ev.owner), `+${money(ev.amount)}`, 'good'), 350);
-      if (mine || ev.owner === me()) sfx.cash();
-      break;
-    case 'tax':
-      bubble(playerAnchor(ev.player), `−${money(ev.amount)}`, 'bad');
-      if (mine) sfx.cash();
-      break;
-    case 'card':
-      // once the token has arrived
-      app.walking = app.walking.then(() => showCard(ev));
-      break;
-    case 'jail':
-      sfx.jail();
-      setTimeout(() => bubble(tokenAnchor(ev.player), t('bubble.jail'), 'bad'), 500);
-      break;
-    case 'speeding':
-      bubble(tokenAnchor(ev.player), t('bubble.speeding'), 'bad');
-      break;
-    case 'jailFree':
-      bubble(tokenAnchor(ev.player), t('bubble.free'), 'good');
-      break;
-    case 'build': case 'sell':
-      sfx.build();
-      flashTile(ev.square);
-      break;
-    case 'mortgage': case 'unmortgage':
-      sfx.coin();
-      break;
-    case 'auction':
-      sfx.gavel();
-      break;
-    case 'bid':
-      sfx.tick();
-      bubble(playerAnchor(ev.player), money(ev.amount));
-      break;
-    case 'debt':
-      if (mine) { sfx.error(); toast(t('toast.debt', { amount: money(ev.amount) }), 'error', 4000); vibrate([60, 40, 60]); }
-      break;
-    case 'bankrupt':
-      sfx.lose();
-      toast(t('toast.bankrupt', { name: nameOf(ev.player) }), 'error', 4000);
-      break;
-    case 'tradeOffer':
-      if (ev.target === me()) { sfx.turn(); vibrate(80); }
-      break;
-    case 'tradeDone':
-      sfx.buy();
-      toast(t('toast.tradeDone', { a: nameOf(ev.player), b: nameOf(ev.target) }), 'good');
-      break;
-    case 'tradeDeclined':
-      if (ev.target === me()) toast(t('toast.tradeDeclined', { name: nameOf(ev.player) }), 'info');
-      break;
-    case 'turn':
-      if (mine) {
-        sfx.turn();
-        vibrate(60);
-        if (document.hidden) document.title = t('title.yourTurn');
-      }
-      break;
-    case 'timeout':
-      if (mine) toast(t('toast.timeout'), 'info');
-      break;
-    case 'gameOver':
-      if (ev.winner === me()) sfx.win(); else sfx.lose();
-      break;
-    default: break;
-  }
-  void g;
-}
-
-function flashTile(i) {
-  const el = $(`#board .tile[data-sq="${i}"]`);
-  if (!el) return;
-  el.classList.remove('flash');
-  void el.offsetWidth;
-  el.classList.add('flash');
-}
-
-let cardTimer = 0;
-function showCard(ev) {
-  const pop = $('#card-pop');
-  clearTimeout(cardTimer);
-  pop.className = `card-pop ${ev.deck}`;
-  pop.innerHTML = `<div class="cp-head">${esc(t(ev.deck === 'chance' ? 'deck.chance' : 'deck.chest'))}</div>
-    <p>${esc(t(`${ev.deck}.${ev.card}`))}</p><small>${esc(nameOf(ev.player))}</small>`;
-  sfx.card();
-  cardTimer = setTimeout(() => pop.classList.add('hidden'), 4200);
+  G.timerRaf = requestAnimationFrame(tick);
 }
 
 // ================================================================
-// deed cards & managing property
+// the card of a square, and managing what is mine
 // ================================================================
 
-function deedHtml(i) {
+// `withStatus` leaves out the line about who owns it (an auction shows the card alone)
+function deedHtml(i, withStatus = true) {
   const sq = SQ[i];
   const g = game();
-  const color = GROUP_COLOR[sq.group] || '#ccc';
   let rows = '';
   if (sq.type === 'street') {
     const r = sq.rents;
@@ -1151,17 +1031,19 @@ function deedHtml(i) {
   } else if (sq.type === 'rail') {
     rows = [1, 2, 3, 4].map(n => `<tr><td>${esc(t('deed.rails', { n }))}</td><td>${money(25 * 2 ** (n - 1))}</td></tr>`).join('');
   } else {
-    rows = `<tr><td colspan="2" class="util-text">${esc(t('deed.util1'))}</td></tr><tr><td colspan="2" class="util-text">${esc(t('deed.util2'))}</td></tr>`;
+    rows = `<tr><td colspan="2" class="deed-text">${esc(t('deed.util1'))}</td></tr><tr><td colspan="2" class="deed-text">${esc(t('deed.util2'))}</td></tr>`;
   }
-  rows += `<tr><td>${esc(t('deed.mortgage'))}</td><td>${money(mortgageValue(i))}</td></tr>`;
+  rows += `<tr class="sep"><td>${esc(t('deed.mortgage'))}</td><td>${money(mortgageValue(i))}</td></tr>`;
   const owner = g?.owner[i];
-  const status = owner
-    ? `<p class="deed-owner"><span class="dot" style="background:${colorOf(owner)}"></span>${esc(t('deed.ownedBy', { name: nameOf(owner) }))}${g.mortgaged[i] ? ` · <b class="mort-tag">${esc(t('deed.mortgaged'))}</b>` : ''}${g.houses[i] ? ` · ${g.houses[i] === 5 ? '🏨' : '🏠'.repeat(g.houses[i])}` : ''}</p>`
-    : `<p class="deed-owner muted">${esc(t('deed.forSale', { amount: money(sq.price) }))}</p>`;
-  return `<div class="deed ${sq.type}" style="--g:${color}">
-    <div class="deed-head"><small>${esc(t(sq.type === 'street' ? 'deed.title' : 'deed.titlePlain'))}</small><b>${sq.type === 'rail' ? '🚂 ' : sq.type === 'util' ? `${utilIcon(i)} ` : ''}${esc(sqName(i))}</b></div>
+  let status;
+  if (owner) {
+    status = `<p class="deed-owner">${avatarHtml(sh.member(owner))}${esc(t('deed.ownedBy', { name: sh.nameOf(owner) }))}
+      ${g.houses[i] ? `<span class="pc-bld">${bldHtml(g.houses[i])}</span>` : ''}${g.mortgaged[i] ? `<span class="tag bad">${esc(t('deed.mortgaged'))}</span>` : ''}</p>`;
+  } else status = `<p class="deed-owner muted">${esc(t('deed.forSale', { amount: money(sq.price) }))}</p>`;
+  return `<div class="deed g-${sq.group}">
+    <div class="deed-head"><small>${esc(t(sq.type === 'street' ? 'deed.title' : 'deed.titlePlain'))}</small><b>${sq.type !== 'street' ? gi(sqIcon(sq)) : ''}${esc(sqName(i))}</b></div>
     <table>${rows}</table>
-  </div>${status}`;
+  </div>${withStatus ? status : ''}`;
 }
 
 // What I may do with one of my properties right now (mirrors the server's rules).
@@ -1188,7 +1070,7 @@ function manageOptions(i) {
     else if (h === 4 ? g.bank.hotels < 1 : g.bank.houses < 1) why = t(h === 4 ? 'err.noHotelsLeft' : 'err.noHousesLeft');
     else if (meP.cash < sq.house) why = t('err.cantAfford');
     else if (owed) why = t('hint.payFirst');
-    if (full) opts.push({ action: 'build', label: t(h === 4 ? 'deed.buildHotel' : 'deed.build', { amount: money(sq.house) }), why: busy ? t('err.auctionRunning') : why, primary: true });
+    if (full) opts.push({ action: 'build', label: t(h === 4 ? 'deed.buildHotel' : 'deed.build', { amount: money(sq.house) }), why: busy ? t('err.auctionRunning') : why, primary: true, mark: 'house' });
     if (h > 0) opts.push({ action: 'sell', label: t('deed.sell', { amount: money(sq.house / 2) }), why: busy ? t('err.auctionRunning') : h < maxH ? t('err.sellEvenly') : '' });
   }
   if (!g.mortgaged[i]) {
@@ -1202,39 +1084,53 @@ function manageOptions(i) {
 }
 
 function renderDeed(i) {
+  $('#modal-deed').setAttribute('aria-label', sqName(i));
   $('#deed-body').innerHTML = deedHtml(i);
-  const opts = manageOptions(i);
-  $('#deed-actions').innerHTML = opts.map(o => `<button class="btn ${o.primary ? 'primary' : ''}" data-manage="${o.action}" data-sq="${i}"${o.why ? ' disabled' : ''}>${esc(o.label)}</button>${o.why ? `<small class="why">${esc(o.why)}</small>` : ''}`).join('');
+  setHtml($('#deed-actions'), manageOptions(i).map(o => `<button class="btn${o.primary ? ' primary' : ''}" type="button" data-manage="${o.action}" data-sq="${i}"${o.why ? ' disabled' : ''}>${o.mark ? HOUSE : ''}${esc(o.label)}</button>${o.why ? `<p class="why">${esc(o.why)}</p>` : ''}`).join(''));
 }
 
 function openDeed(i) {
-  if (!SQ[i]?.price) return;
-  app.deed = i;
+  if (SQ[i]?.price == null) return;
+  G.deed = i;
   renderDeed(i);
-  openModal('deed');
+  sh.openModal('deed');
 }
+
+// ================================================================
+// another player
+// ================================================================
 
 function renderSheet(id) {
   const g = game();
   const p = playerOf(id);
-  const m = member(id);
-  if (!g || !p) { closeModal('player'); return; }
-  const props = g.owner.map((o, i) => (o === id ? i : -1)).filter(i => i >= 0);
+  const m = sh.member(id);
+  if (!g || !p) { sh.closeModal('player'); return; }
+  const props = propsOf(g, id);
+  const groups = new Map();
+  for (const i of props) {
+    const gr = groupOf(i);
+    if (!groups.has(gr)) groups.set(gr, []);
+    groups.get(gr).push(i);
+  }
   $('#player-body').innerHTML = `
     <div class="sheet-head">${avatarHtml(m)}<div><h2>${esc(m?.name ?? '?')}</h2>
-    <p class="muted">${money(p.cash)} · ${esc(t('worth', { amount: money(p.worth) }))}${p.jailed ? ` · 🔒 ${esc(t('tag.jail'))}` : ''}${p.jailCards ? ` · 🎫×${p.jailCards}` : ''}</p></div></div>
-    <div class="sheet-props">${props.length ? props.map(i => `<button class="pchip${g.mortgaged[i] ? ' mort' : ''}" data-deed="${i}" style="--g:${GROUP_COLOR[SQ[i].group]}"><span class="pc-name">${esc(sqName(i))}</span><span class="pc-bld">${g.houses[i] === 5 ? '🏨' : '🏠'.repeat(g.houses[i])}</span></button>`).join('') : `<p class="muted">${esc(t('side.noPropsThem'))}</p>`}</div>`;
+    <p><b>${p.bankrupt ? '' : money(p.cash)}</b><span>${esc(t('worth', { amount: money(p.worth) }))}</span>${p.jailed ? `<span class="tag">${icon('lock')}${esc(t('tag.jail'))}</span>` : ''}${p.jailCards ? `<span class="tag">${gi('ticket')}×${p.jailCards}</span>` : ''}${p.bankrupt ? `<span class="tag off">${esc(t('tag.bankrupt'))}</span>` : ''}</p></div></div>
+    <div class="sheet-props">${props.length ? [...groups].map(([gr, list]) => groupHtml(gr, list, g)).join('') : `<p class="empty-props">${esc(t('side.noPropsThem'))}</p>`}</div>`;
   const tradeBtn = $('#btn-trade-with');
-  const canTrade = g.phase === 'play' && id !== me() && !p.bankrupt && playerOf(me()) && !playerOf(me()).bankrupt;
-  tradeBtn.classList.toggle('hidden', !canTrade);
-  tradeBtn.textContent = t('trade.with', { name: m?.name ?? '?' });
+  const tradeable = canTrade() && id !== me() && !p.bankrupt;
+  tradeBtn.classList.toggle('hidden', !tradeable);
+  tradeBtn.innerHTML = `${icon('swap')}<span>${esc(t('trade.with', { name: m?.name ?? '?' }))}</span>`;
 }
 
 function openSheet(id) {
-  if (id === me()) { $('#my-props').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
-  app.sheet = id;
+  if (id === me()) {
+    // my own card is the list under the board
+    $('#players').parentElement.scrollTo({ top: 0, behavior: motion.reduced ? 'auto' : 'smooth' });
+    return;
+  }
+  G.sheet = id;
   renderSheet(id);
-  openModal('player');
+  sh.openModal('player');
 }
 
 // ================================================================
@@ -1244,34 +1140,34 @@ function openSheet(id) {
 function renderAuction(g) {
   const a = g.auction;
   if (!a) {
-    if (isOpen('auction')) closeModal('auction');
-    app.auctionSeen = null;
+    if (sh.isOpen('auction')) sh.closeModal('auction');
+    G.auctionSeen = null;
     return;
   }
   const meP = playerOf(me());
   const inIt = meP && !meP.bankrupt && !a.out.includes(me());
   // pops up once per auction for everyone still in it
-  if (app.auctionSeen !== a.id) {
-    app.auctionSeen = a.id;
-    if (inIt) openModal('auction');
+  if (G.auctionSeen !== a.id) {
+    G.auctionSeen = a.id;
+    if (inIt && !document.hidden) sh.openModal('auction');
   }
-  const high = a.bidder ? t('auction.high', { amount: money(a.high), name: nameOf(a.bidder) }) : t('auction.noBids');
+  const high = a.bidder ? t('auction.high', { amount: money(a.high), name: sh.nameOf(a.bidder, false) }) : t('auction.noBids');
   const steps = [10, 50, 100].map(d => a.high + d).filter(v => meP && v <= meP.cash);
-  const outList = a.out.map(id => esc(nameOf(id))).join(', ');
+  const outList = a.out.map(id => esc(sh.nameOf(id, false))).join(', ');
   // bids keep coming in: don't lose an amount being typed
   const typing = document.activeElement?.id === 'bid-input';
   const typed = $('#bid-input')?.value || '';
   $('#auction-body').innerHTML = `
-    <div class="auction-deed">${deedHtml(a.square)}</div>
-    <div class="auction-high${a.bidder === me() ? ' mine' : ''}">${esc(high)}</div>
-    <div id="auction-clock" class="auction-clock"><i></i></div>
+    <div class="auction-deed">${deedHtml(a.square, false)}</div>
+    <p class="auction-high${a.bidder === me() ? ' mine' : ''}">${esc(high)}</p>
+    <div id="auction-clock" class="clock" role="timer"><i></i></div>
     ${inIt ? `
       <p class="muted small">${esc(t('auction.yourCash', { amount: money(meP.cash) }))}</p>
-      <div class="bid-row">${steps.map(v => `<button class="btn ${v === steps[0] ? 'primary' : ''}" data-bid="${v}">${money(v)}</button>`).join('')}</div>
-      <form id="bid-form" class="bid-form"><input id="bid-input" type="number" inputmode="numeric" min="${a.high + 1}" max="${meP.cash}" placeholder="${esc(t('auction.custom'))}"><button class="btn" type="submit">${esc(t('auction.bid'))}</button></form>
-      <button class="btn ghost sm" data-act="passAuction"${a.bidder === me() ? ' disabled' : ''}>${esc(t('auction.pass'))}</button>`
-    : `<p class="muted">${esc(t(meP && !meP.bankrupt ? 'auction.youreOut' : 'auction.watching'))}</p>`}
-    ${outList ? `<p class="muted small">${esc(t('auction.outList'))} ${outList}</p>` : ''}`;
+      <div class="bids">${steps.map(v => `<button class="btn${v === steps[0] ? ' primary' : ''}" type="button" data-bid="${v}">${esc(t('bid.add', { amount: money(v) }))}</button>`).join('')}</div>
+      <form id="bid-form" class="bid-form" novalidate><input id="bid-input" type="number" inputmode="numeric" min="${a.high + 1}" max="${meP.cash}" step="1" placeholder="${esc(t('auction.custom'))}" aria-label="${esc(t('auction.custom'))}" autocomplete="off"><button class="btn" type="submit">${esc(t('auction.bid'))}</button></form>
+      <button class="btn ghost" type="button" data-act="passAuction"${a.bidder === me() ? ' disabled' : ''}>${esc(t('auction.pass'))}</button>`
+    : `<p class="auction-note">${esc(t(meP && !meP.bankrupt ? 'auction.youreOut' : 'auction.watching'))}</p>`}
+    ${outList ? `<p class="auction-note">${esc(t('auction.outList'))} ${outList}</p>` : ''}`;
   const input = $('#bid-input');
   if (input && typed) input.value = typed;
   if (input && typing) input.focus();
@@ -1281,59 +1177,57 @@ function renderAuction(g) {
 // trades
 // ================================================================
 
-function tradable(i) {
+const tradable = i => !(SQ[i].type === 'street' && GROUP_SQ[SQ[i].group].some(j => game().houses[j] > 0));
+const canTrade = () => {
   const g = game();
-  const sq = SQ[i];
-  return !(sq.type === 'street' && GROUP_SQ[sq.group].some(j => g.houses[j] > 0));
-}
+  return Boolean(g) && g.phase === 'play' && !g.auction && inGame() && g.players.some(p => p.id !== me() && !p.bankrupt);
+};
 
 function openTrade(to) {
   const g = game();
-  if (!g || g.phase !== 'play') return;
-  if (g.trade) { toast(t('err.tradeBusy'), 'error'); return; }
+  if (!canTrade()) return;
+  if (g.trade) { sh.toast(t('err.tradeBusy'), 'error'); return; }
   const others = g.players.filter(p => p.id !== me() && !p.bankrupt);
   if (!others.length) return;
-  app.trade = { to: to || others[0].id, give: { cash: 0, props: [], cards: 0 }, take: { cash: 0, props: [], cards: 0 } };
-  closeModal('player');
+  G.trade = { to: to || others[0].id, give: { cash: 0, props: [], cards: 0 }, take: { cash: 0, props: [], cards: 0 } };
+  sh.closeModal('player');
   renderTradeComposer();
-  openModal('trade');
+  sh.openModal('trade');
 }
 
 function sideHtml(side, owner, key) {
   const g = game();
   const p = playerOf(owner);
-  const props = g.owner.map((o, i) => (o === owner ? i : -1)).filter(i => i >= 0);
+  const props = propsOf(g, owner);
   return `<div class="trade-side" data-side="${key}">
-    <h3>${esc(t(key === 'give' ? 'trade.youGive' : 'trade.theyGive', { name: nameOf(owner, false) }))}</h3>
-    <div class="trade-props">${props.length ? props.map(i => {
+    <h3>${avatarHtml(sh.member(owner), 'sm')}${esc(t(key === 'give' ? 'trade.youGive' : 'trade.theyGive', { name: sh.nameOf(owner) }))}</h3>
+    <div class="tprops">${props.length ? props.map(i => {
       const ok = tradable(i);
-      return `<label class="tprop${ok ? '' : ' locked'}" style="--g:${GROUP_COLOR[SQ[i].group]}" title="${ok ? '' : esc(t('err.sellBuildingsFirst'))}">
+      return `<label class="tprop g-${groupOf(i)}"${ok ? '' : ` title="${esc(t('err.sellBuildingsFirst'))}"`}>
         <input type="checkbox" data-prop="${i}"${side.props.includes(i) ? ' checked' : ''}${ok ? '' : ' disabled'}>
-        <span>${esc(sqName(i))}${g.mortgaged[i] ? ` <em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</span></label>`;
+        <i class="sw"></i><span class="tname">${esc(sqName(i))}${g.mortgaged[i] ? ` <em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</span></label>`;
     }).join('') : `<p class="muted small">${esc(t('trade.noProps'))}</p>`}</div>
-    <label class="trade-cash">${esc(t('trade.cash'))} <input type="number" inputmode="numeric" min="0" max="${p.cash}" value="${side.cash || ''}" placeholder="0" data-cash><small>/ ${money(p.cash)}</small></label>
-    ${p.jailCards ? `<label class="trade-cash">🎫 ${esc(t('trade.cards'))} <input type="number" min="0" max="${p.jailCards}" value="${side.cards || ''}" placeholder="0" data-cards></label>` : ''}
+    <label class="tfield">${esc(t('trade.cash'))} <input type="number" inputmode="numeric" min="0" max="${p.cash}" step="1" value="${side.cash || ''}" placeholder="0" data-cash aria-label="${esc(t('trade.cash'))}"><small>/ ${money(p.cash)}</small></label>
+    ${p.jailCards ? `<label class="tfield">${gi('ticket')}${esc(t('trade.cards'))} <input type="number" inputmode="numeric" min="0" max="${p.jailCards}" step="1" value="${side.cards || ''}" placeholder="0" data-cards aria-label="${esc(t('trade.cards'))}"><small>/ ${p.jailCards}</small></label>` : ''}
   </div>`;
 }
 
 function renderTradeComposer() {
   const g = game();
-  const tr = app.trade;
-  if (!g || !tr || g.phase !== 'play' || !playerOf(tr.to) || playerOf(tr.to).bankrupt) { closeModal('trade'); return; }
+  const tr = G.trade;
+  if (!g || !tr || g.phase !== 'play' || !playerOf(tr.to) || playerOf(tr.to).bankrupt) { sh.closeModal('trade'); return; }
   const others = g.players.filter(p => p.id !== me() && !p.bankrupt);
-  $('#trade-partners').innerHTML = others.map(p => `<button class="btn sm${p.id === tr.to ? ' primary' : ''}" data-partner="${p.id}">${esc(nameOf(p.id))}</button>`).join('');
+  setHtml($('#trade-partners'), others.map(p => `<button class="partner${p.id === tr.to ? ' on' : ''}" type="button" data-partner="${p.id}" aria-pressed="${p.id === tr.to}">${avatarHtml(sh.member(p.id))}${esc(sh.nameOf(p.id, false))}</button>`).join(''));
   // keep only what's still valid
-  const keep = (side, owner) => { side.props = side.props.filter(i => g.owner[i] === owner && tradable(i)); };
-  keep(tr.give, me());
-  keep(tr.take, tr.to);
+  for (const [side, owner] of [[tr.give, me()], [tr.take, tr.to]]) side.props = side.props.filter(i => g.owner[i] === owner && tradable(i));
   // don't redraw under someone typing an amount
   if (!$('#trade-body').contains(document.activeElement) || !$('#trade-body').children.length) {
-    $('#trade-body').innerHTML = sideHtml(tr.give, me(), 'give') + '<div class="trade-swap" aria-hidden="true">⇄</div>' + sideHtml(tr.take, tr.to, 'take');
+    $('#trade-body').innerHTML = sideHtml(tr.give, me(), 'give') + `<div class="swap-row" aria-hidden="true">${icon('swap')}</div>` + sideHtml(tr.take, tr.to, 'take');
   }
 }
 
 function readTradeForm() {
-  const tr = app.trade;
+  const tr = G.trade;
   if (!tr) return;
   for (const key of ['give', 'take']) {
     const box = $(`#trade-body [data-side="${key}"]`);
@@ -1346,47 +1240,56 @@ function readTradeForm() {
 
 async function sendTrade() {
   readTradeForm();
-  const tr = app.trade;
+  const tr = G.trade;
   if (!tr) return;
-  if (await act('trade', { to: tr.to, give: tr.give, take: tr.take })) {
-    closeModal('trade');
-    toast(t('toast.offerSent', { name: nameOf(tr.to) }), 'good');
+  if (await sh.act('trade', { to: tr.to, give: tr.give, take: tr.take })) {
+    sh.closeModal('trade');
+    sh.toast(t('toast.offerSent', { name: sh.nameOf(tr.to, false) }), 'good');
   }
 }
 
 function listSide(side) {
   const bits = [];
-  if (side.cash) bits.push(`<li>💵 ${money(side.cash)}</li>`);
-  for (const i of side.props) bits.push(`<li><i class="sw" style="--g:${GROUP_COLOR[SQ[i].group]}"></i>${esc(sqName(i))}${game().mortgaged[i] ? ` <em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</li>`);
-  if (side.cards) bits.push(`<li>🎫 ${esc(t('trade.cardsN', { n: side.cards }))}</li>`);
-  return bits.length ? `<ul class="offer-list">${bits.join('')}</ul>` : `<p class="muted">${esc(t('trade.nothing'))}</p>`;
+  if (side.cash) bits.push(`<li>${gi('coins')}${money(side.cash)}</li>`);
+  for (const i of side.props) bits.push(`<li><i class="sw g-${groupOf(i)}"></i>${esc(sqName(i))}${game().mortgaged[i] ? ` <em>${esc(t('deed.mortgagedShort'))}</em>` : ''}</li>`);
+  if (side.cards) bits.push(`<li>${gi('ticket')}${esc(t('trade.cardsN', { n: side.cards }))}</li>`);
+  return bits.length ? `<ul class="offer-list">${bits.join('')}</ul>` : `<p class="muted offer-none">${esc(t('trade.nothing'))}</p>`;
 }
 
 function renderOffer(g) {
   const tr = g.trade;
   if (!tr || tr.to !== me()) {
-    if (isOpen('offer')) closeModal('offer');
+    if (sh.isOpen('offer')) sh.closeModal('offer');
     return;
   }
-  $('#offer-body').innerHTML = `<h2>${esc(t('offer.title', { name: nameOf(tr.from) }))}</h2>
+  const html = `<h2 class="offer-title">${avatarHtml(sh.member(tr.from))}<span><small class="caption">${esc(t('trade.title'))}</span>${esc(t('offer.title', { name: sh.nameOf(tr.from, false) }))}</span></h2>
     <div class="offer-cols"><div><h3>${esc(t('offer.youGet'))}</h3>${listSide(tr.give)}</div><div><h3>${esc(t('offer.youGive'))}</h3>${listSide(tr.take)}</div></div>`;
-  $('#offer-actions').innerHTML = `<button class="btn primary" data-act="accept">${esc(t('offer.accept'))}</button><button class="btn" data-act="reject">${esc(t('offer.decline'))}</button>`;
-  if (app.offerSeen !== tr.id) {
-    app.offerSeen = tr.id;
-    openModal('offer');
+  if ($('#offer-body').dataset.html !== html) { $('#offer-body').dataset.html = html; $('#offer-body').innerHTML = html; }
+  setHtml($('#offer-actions'), `<button class="btn primary" type="button" data-act="accept">${esc(t('offer.accept'))}</button><button class="btn" type="button" data-act="reject">${esc(t('offer.decline'))}</button>`);
+  if (G.offerSeen !== tr.id) {
+    G.offerSeen = tr.id;
+    if (!document.hidden) sh.openModal('offer');
   }
 }
 
 // ================================================================
-// results
+// the end
 // ================================================================
 
 function maybeShowResults(g, boot) {
-  if (g.phase === 'play') return;
-  const key = `${g.id}`;
-  if (app.resultsKey === key) { if (isOpen('results')) renderResultsActions(); return; }
-  app.resultsKey = key;
-  setTimeout(() => showResults(!boot), boot ? 0 : 1600);
+  if (g.phase === 'play') {
+    if (G.resultsKey) { sh.closeModal('results'); G.resultsKey = null; }
+    return;
+  }
+  const key = g.id;
+  if (G.resultsKey === key) return;
+  G.resultsKey = key;
+  const gen = G.gen;
+  // after the last move and the word on the board; if something dropped the queue meanwhile
+  // (the tab was hidden), the sheet still comes, just without the celebration
+  const show = () => { if (G.resultsKey === key) showResults(!document.hidden && gen === G.gen); };
+  if (boot) setTimeout(show, 80);
+  else G.chain.then(() => sleep(900)).then(show);
 }
 
 function showResults(celebrate) {
@@ -1394,312 +1297,122 @@ function showResults(celebrate) {
   if (!g?.standings) return;
   const win = g.winner === me();
   $('#results-body').innerHTML = `
-    <h2 class="results-title">${esc(win ? t('results.youWin') : t('results.wins', { name: nameOf(g.winner) }))}</h2>
+    <p class="results-title">${icon('trophy')}${esc(t(win ? 'results.youWin' : 'results.wins', { name: sh.nameOf(g.winner, false) }))}</p>
     <p class="results-sub">${esc(t(g.endReason === 'time' ? 'results.byTime' : 'results.byBankrupt'))}</p>
-    <table class="results-table">${g.standings.map(s => `
-      <tr class="${s.id === g.winner ? 'winner' : ''}">
+    <table class="results-table"><thead><tr><th></th><th></th><th>${esc(t('results.worth'))}</th></tr></thead><tbody>${g.standings.map(s => `
+      <tr class="${s.id === g.winner ? 'winner' : ''}${s.id === me() ? ' me' : ''}">
         <td class="num">${s.place}</td>
-        <td><span class="who">${avatarHtml(member(s.id))}${esc(nameOf(s.id))}</span></td>
-        <td class="num">${s.bankrupt ? `<span class="tag off">${esc(t('tag.bankrupt'))}</span>` : money(s.worth)}</td>
-      </tr>`).join('')}</table>`;
-  renderResultsActions();
-  openModal('results');
+        <td><span class="who">${avatarHtml(sh.member(s.id), 'sm')}<span>${esc(sh.nameOf(s.id))}</span>${s.bankrupt ? `<span class="tag off">${esc(t('tag.bankrupt'))}</span>` : ''}</span></td>
+        <td class="num">${s.bankrupt ? '—' : money(s.worth)}</td>
+      </tr>`).join('')}</tbody></table>`;
+  $('#results-actions').innerHTML = sh.isHost()
+    ? `<button class="btn primary" type="button" data-host="start">${esc(t('results.again'))}</button><button class="btn" type="button" data-host="lobby">${esc(t('results.lobby'))}</button>`
+    : `<p class="muted results-note">${esc(t('results.waitHost', { name: sh.hostName() }))}</p><button class="btn ghost" type="button" data-close>${esc(t('modal.close'))}</button>`;
+  sh.openModal('results');
   if (celebrate && win) vibrate([80, 60, 80]);
 }
 
-function renderResultsActions() {
-  $('#results-actions').innerHTML = isHost()
-    ? `<button class="btn primary" data-host="start">${esc(t('results.again'))}</button><button class="btn" data-host="lobby">${esc(t('results.lobby'))}</button>`
-    : `<p class="muted">${esc(t('results.waitHost', { name: member(app.state.hostId)?.name || t('theHost') }))}</p><button class="btn ghost" data-close>${esc(t('modal.close'))}</button>`;
-}
-
 // ================================================================
-// log, chat, reactions
+// first game, language, keyboard
 // ================================================================
 
-function describe(ev) {
-  const p = {
-    name: esc(nameOf(ev.player)),
-    target: ev.target ? esc(nameOf(ev.target)) : '',
-    owner: ev.owner ? esc(nameOf(ev.owner)) : '',
-    square: ev.square != null ? esc(sqName(ev.square)) : '',
-    to: typeof ev.to === 'number' ? esc(sqName(ev.to)) : ev.to === 'pot' ? esc(t('thePot')) : ev.to ? esc(nameOf(ev.to)) : esc(t('theBank')),
-    amount: (ev.amount ?? ev.price) != null ? money(ev.amount ?? ev.price) : '',
-    dice: ev.dice ? ev.dice.join(' + ') : '',
-    total: ev.dice ? ev.dice[0] + ev.dice[1] : 0,
-    card: ev.card != null ? esc(t(`${ev.deck}.${ev.card}`)) : '',
-    deck: ev.deck ? esc(t(ev.deck === 'chance' ? 'deck.chance' : 'deck.chest')) : '',
-    houses: ev.houses,
-    reason: ev.reason,
-    how: ev.how,
-    tries: ev.tries,
-    heir: Boolean(ev.to),
-    me: ev.player === me(),
-  };
-  const key = `ev.${ev.type}`;
-  return has(key) ? t(key, p) : null;
+function showIntro() {
+  const m = sh.member(me());
+  $('#intro-you').innerHTML = m
+    ? `<span class="intro-token" style="--av:${colorOf(me())}">${esc([...m.name][0].toUpperCase())}</span><span>${esc(t('intro.you'))}</span>`
+    : '';
+  sh.openModal('intro');
 }
 
-// What's worth telling in the board center (the log has everything).
-const STORY = new Set(['start', 'roll', 'move', 'buy', 'decline', 'rent', 'tax', 'card', 'jail', 'jailFree', 'jailStay', 'speeding',
-  'auction', 'auctionWon', 'auctionNone', 'build', 'sell', 'mortgage', 'unmortgage', 'paid', 'bankrupt', 'tradeOffer', 'tradeDone',
-  'collect', 'timeout', 'gameOver']);
-const STORY_ICON = {
-  roll: '🎲', move: '👣', buy: '🏠', decline: '🙅', rent: '💸', tax: '💸', card: '🃏', jail: '🚓', jailFree: '🔓', jailStay: '🔒',
-  speeding: '🚨', auction: '🔨', auctionWon: '🔨', auctionNone: '🔨', build: '🏗️', sell: '🏚️', mortgage: '🏦', unmortgage: '🏦',
-  paid: '💸', bankrupt: '💀', tradeOffer: '🤝', tradeDone: '🤝', collect: '💰', timeout: '⏱', start: '🏁', gameOver: '🏆',
-};
-
-function tellStory(ev, text) {
-  if (!STORY.has(ev.type) || ev.forRent) return;
-  app.story.push({ seq: ev.seq, html: `<span class="si">${STORY_ICON[ev.type] || '•'}</span><span>${text}</span>`, player: ev.player });
-  if (app.story.length > 4) app.story.shift();
-}
-
-function renderStory() {
-  const newest = app.story.at(-1)?.seq;
-  $('#story').innerHTML = app.story.map(s => `<li class="${s.seq === newest ? 'new' : ''}" style="--pc:${s.player ? colorOf(s.player) : '#888'}">${s.html}</li>`).join('');
-}
-
-function logEvent(ev, keep = true) {
-  if (keep) {
-    app.logEvents.push(ev);
-    if (app.logEvents.length > 300) app.logEvents.shift();
-  }
-  const text = describe(ev);
-  if (!text) return;
-  tellStory(ev, text);
-  const div = document.createElement('div');
-  div.className = 'log-line';
-  const color = ev.player ? colorOf(ev.player) : '#888';
-  div.innerHTML = `<span class="dot" style="background:${color}"></span>${text}`;
-  const list = $('#log-list');
-  list.appendChild(div);
-  while (list.children.length > 300) list.firstChild.remove();
-  list.scrollTop = list.scrollHeight;
-}
-
-function chatText(m) {
-  return m.system && m.code ? t(`sys.${m.code}`, m.params || {}) : m.text;
-}
-
-function chatEl(m) {
-  const div = document.createElement('div');
-  const mine = m.from && m.from === app.session?.id;
-  if (m.system) {
-    div.className = 'msg system';
-    div.textContent = chatText(m);
-  } else {
-    div.className = `msg${mine ? ' me' : ''}`;
-    div.innerHTML = `<span class="bubble-text"><b style="color:${safeColor(m.color)}">${esc(m.name)}</b>${esc(m.text)}</span>`;
-  }
-  return div;
-}
-
-function addChat(m, live) {
-  app.chatMsgs.push(m);
-  if (app.chatMsgs.length > 150) app.chatMsgs.shift();
-  const list = $('#chat-list');
-  list.appendChild(chatEl(m));
-  while (list.children.length > 150) list.firstChild.remove();
-  list.scrollTop = list.scrollHeight;
-  if (!live || m.system) return;
-  const mine = m.from === app.session?.id;
-  if (!(app.drawerOpen && app.drawerTab === 'chat')) {
-    app.unread++;
-    updateBadge();
-  }
-  if (!mine) {
-    sfx.chat();
-    const short = m.text.length > 28 ? `${m.text.slice(0, 27)}…` : m.text;
-    bubble(tokenAnchor(m.from) || $(`#lobby-players li[data-id="${m.from}"]`), short);
-  }
-}
-
-function showReaction(from, emoji) {
-  bubble(tokenAnchor(from) || $(`#lobby-players li[data-id="${from}"]`), emoji, 'emoji');
-}
-
-function updateBadge() {
-  for (const b of $$('.chat-btn .badge')) {
-    b.textContent = app.unread > 9 ? '9+' : String(app.unread);
-    b.classList.toggle('hidden', app.unread === 0);
-  }
-}
-
-function toggleDrawer(open = !app.drawerOpen) {
-  app.drawerOpen = open;
-  $('#drawer').classList.toggle('open', open);
-  if (open && app.drawerTab === 'chat') {
-    app.unread = 0;
-    updateBadge();
-    if (matchMedia('(pointer: fine)').matches) setTimeout(() => $('#chat-input').focus(), 250);
-  }
-}
-
-function setDrawerTab(tab) {
-  app.drawerTab = tab;
-  for (const el of $$('.drawer .tab')) el.classList.toggle('active', el.dataset.tab === tab);
-  $('#chat-list').classList.toggle('hidden', tab !== 'chat');
-  $('#log-list').classList.toggle('hidden', tab !== 'log');
-  $('#chat-form').classList.toggle('hidden', tab !== 'chat');
-  $('#reactions').classList.toggle('hidden', tab !== 'chat');
-  if (tab === 'chat') { app.unread = 0; updateBadge(); }
-  const list = tab === 'chat' ? $('#chat-list') : $('#log-list');
-  list.scrollTop = list.scrollHeight;
-}
-
-// ================================================================
-// modals
-// ================================================================
-
-function openModal(name) { $(`#modal-${name}`).classList.remove('hidden'); }
-function closeModal(name) {
-  const el = $(`#modal-${name}`);
-  if (!el || el.classList.contains('hidden')) return;
-  el.classList.add('hidden');
-  if (name === 'deed') app.deed = null;
-  if (name === 'player') app.sheet = null;
-  if (name === 'trade') app.trade = null;
-}
-function closeAllModals() { for (const m of $$('.modal')) closeModal(m.id.replace('modal-', '')); }
-const isOpen = name => !$(`#modal-${name}`).classList.contains('hidden');
-
-// ================================================================
-// language switching
-// ================================================================
-
+// Everything drawn from words is drawn again, quietly (no replayed sounds or animations).
 function relabel() {
-  labelSettingsForm();
-  updateMuteButtons();
-  renderRoomList();
-  renderAddresses($('#home-addresses'));
-  const chat = $('#chat-list');
-  chat.innerHTML = '';
-  for (const m of app.chatMsgs) chat.appendChild(chatEl(m));
-  $('#log-list').innerHTML = '';
-  app.story = [];
-  for (const ev of app.logEvents) logEvent(ev, false);
-  app.lobbySig = '';
-  buildBoard();
-  boardSig = '';
-  if (app.state) {
-    const was = app.booting;
-    app.booting = true;
-    render(app.state);
-    app.booting = was;
-    if (isOpen('results')) showResults(false);
+  G.boardSig = '';
+  for (const el of $$('#board .tile .nm')) {
+    const sq = SQ[Number(el.closest('.tile').dataset.sq)];
+    el.textContent = sqShort(sq.i);
   }
-  document.title = t('title.page');
+  G.story = [];
+  $('#story').innerHTML = '';
+  for (const ev of G.logEvents) logEvent(ev, false);
+  if (game()) redraw();
+  if (G.deed !== null && sh.isOpen('deed')) renderDeed(G.deed);
+  if (G.sheet && sh.isOpen('player')) renderSheet(G.sheet);
+  if (sh.isOpen('trade')) renderTradeComposer();
+  if (sh.isOpen('results')) showResults(false);
+}
+
+function onKey(e) {
+  const g = game();
+  if (!g || document.body.dataset.screen !== 'game' || sh.modalOpen()) return;
+  const k = e.key.toLowerCase();
+  if (k === 'r' || k === ' ') {
+    if (g.canRoll) { e.preventDefault(); send('roll'); }
+  } else if (k === 'b' && g.canBuy) send('buy');
+  else if (k === 'a' && g.canDecline) send('decline');
+  else if (k === 'e' && g.canEnd) send('endTurn');
 }
 
 // ================================================================
 // wiring
 // ================================================================
 
-const confirmTaps = new WeakMap();
-function confirmTap(btn, prompt) {
-  const pending = confirmTaps.get(btn);
-  if (pending) {
-    clearTimeout(pending.timer);
-    confirmTaps.delete(btn);
-    btn.textContent = pending.original;
-    return true;
-  }
-  const original = btn.textContent;
-  btn.textContent = prompt;
-  confirmTaps.set(btn, { original, timer: setTimeout(() => { btn.textContent = original; confirmTaps.delete(btn); }, 3000) });
-  return false;
+// A double tap is one action: the same thing isn't sent twice within half a second.
+function send(action, extra) {
+  if (Date.now() - (G.sent[action] || 0) < 500) return Promise.resolve(false);
+  G.sent[action] = Date.now();
+  return sh.act(action, extra);
 }
 
-function updateMuteButtons() {
-  for (const b of $$('.mute-btn')) {
-    b.textContent = b.classList.contains('icon') ? (isMuted() ? '🔇' : '🔊') : t('menu.sound', { on: !isMuted() });
-  }
-}
-
-async function leaveRoom() {
-  await act('leave');
-  leaveToHome(t('toast.left'));
-}
-
-// the buttons in the board center and the pop-ups
 async function onAct(btn) {
   const g = game();
-  const a = btn.dataset.act;
-  switch (a) {
-    case 'roll': if (!app.rolling) act('roll'); break;
-    case 'buy': act('buy'); break;
-    case 'decline': act('decline'); break;
-    case 'endTurn': act('endTurn'); break;
-    case 'payJail': act('payJail'); break;
-    case 'jailCard': act('jailCard'); break;
-    case 'payDebt': act('payDebt'); break;
-    case 'bankrupt':
-      if (confirmTap(btn, t('confirm.bankrupt'))) act('bankrupt');
-      break;
-    case 'openAuction': openModal('auction'); break;
-    case 'passAuction': act('passAuction'); break;
+  switch (btn.dataset.act) {
+    case 'roll': if (!G.rolling) send('roll'); break;
+    case 'buy': send('buy'); break;
+    case 'decline': send('decline'); break;
+    case 'endTurn': send('endTurn'); break;
+    case 'payJail': send('payJail'); break;
+    case 'jailCard': send('jailCard'); break;
+    case 'payDebt': send('payDebt'); break;
+    case 'bankrupt': if (sh.confirmTap(btn, t('confirm.bankrupt'))) send('bankrupt'); break;
+    case 'openAuction': sh.openModal('auction'); break;
+    case 'passAuction': send('passAuction'); break;
     case 'deed': if (g?.offer != null) openDeed(g.offer); break;
     case 'results': showResults(false); break;
-    case 'tradeCancel': act('tradeCancel'); break;
-    case 'openOffer': openModal('offer'); break;
-    case 'accept': if (await act('tradeAnswer', { accept: true })) closeModal('offer'); break;
-    case 'reject': if (await act('tradeAnswer', { accept: false })) closeModal('offer'); break;
+    case 'tradeCancel': send('tradeCancel'); break;
+    case 'openOffer': sh.openModal('offer'); break;
+    case 'accept': if (await send('tradeAnswer', { accept: true })) sh.closeModal('offer'); break;
+    case 'reject': if (await send('tradeAnswer', { accept: false })) sh.closeModal('offer'); break;
     default: break;
   }
 }
 
+const anchorFor = id => $(`#players [data-pid="${id}"]`) || null;
+
 function wire() {
-  applyStatic();
-  buildSettingsForm();
+  for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', gi(el.dataset.icon));
   buildBoard();
-  $('#reactions').innerHTML = REACTIONS.map(e => `<button type="button" data-react="${e}">${e}</button>`).join('');
-  updateMuteButtons();
-  onLangChange(relabel);
-  app.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const nameInput = $('#name-input');
-  nameInput.value = storedName();
-  nameInput.addEventListener('change', () => store.set('name', nameInput.value.trim()));
-  $('#btn-create').addEventListener('click', createRoom);
-  $('#join-form').addEventListener('submit', e => { e.preventDefault(); joinRoom($('#code-input').value); });
-  $('#code-input').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ''); });
-  nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') ($('#code-input').value.length === 4 ? joinRoom($('#code-input').value) : createRoom()); });
-
-  $('#room-list').addEventListener('click', e => {
-    const join = e.target.closest('[data-join]');
-    if (join) return joinRoom(join.dataset.join);
-    if (e.target.closest('[data-rejoin]')) {
-      const last = store.get('last', null);
-      if (last) enterRoom(last);
-    }
-  });
-
-  $('#btn-add-bot').addEventListener('click', () => act('addBot'));
-  $('#btn-start').addEventListener('click', () => act('start'));
-  $('#lobby-players').addEventListener('click', e => {
-    const k = e.target.closest('[data-kick]');
-    if (k && confirmTap(k, t('confirm.sure'))) act('kick', { target: k.dataset.kick });
-  });
+  setFaces(null);
+  const trade = $('#btn-trade');
+  trade.innerHTML = `${icon('swap')}<span>${esc(t('btn.trade'))}</span>`;
+  trade.addEventListener('click', () => openTrade());
 
   document.addEventListener('click', e => {
-    const actBtn = e.target.closest('[data-act]');
-    if (actBtn && !actBtn.disabled) { onAct(actBtn); return; }
+    const act = e.target.closest('[data-act]');
+    if (act && !act.disabled) return onAct(act);
     const tile = e.target.closest('#board .tile');
-    if (tile) { openDeed(Number(tile.dataset.sq)); return; }
+    if (tile) return openDeed(Number(tile.dataset.sq));
     const deed = e.target.closest('[data-deed]');
-    if (deed) { closeModal('player'); openDeed(Number(deed.dataset.deed)); return; }
+    if (deed) { sh.closeModal('player'); return openDeed(Number(deed.dataset.deed)); }
     const pl = e.target.closest('#players [data-pid]');
-    if (pl) { openSheet(pl.dataset.pid); return; }
+    if (pl) return openSheet(pl.dataset.pid);
     const manage = e.target.closest('[data-manage]');
-    if (manage && !manage.disabled) { act(manage.dataset.manage, { square: Number(manage.dataset.sq) }); return; }
+    if (manage && !manage.disabled) return send(manage.dataset.manage, { square: Number(manage.dataset.sq) });
     const bid = e.target.closest('[data-bid]');
-    if (bid) { act('bid', { amount: Number(bid.dataset.bid) }); return; }
+    if (bid) return sh.act('bid', { amount: Number(bid.dataset.bid) });
     const partner = e.target.closest('[data-partner]');
-    if (partner && app.trade) {
+    if (partner && G.trade) {
       readTradeForm();
-      app.trade = { to: partner.dataset.partner, give: app.trade.give, take: { cash: 0, props: [], cards: 0 } };
+      G.trade = { to: partner.dataset.partner, give: G.trade.give, take: { cash: 0, props: [], cards: 0 } };
       $('#trade-body').innerHTML = '';
       renderTradeComposer();
     }
@@ -1708,127 +1421,37 @@ function wire() {
     if (e.target.id !== 'bid-form') return;
     e.preventDefault();
     const v = Math.floor(Number($('#bid-input').value));
-    if (v > 0) act('bid', { amount: v });
+    if (v > 0) sh.act('bid', { amount: v });
   });
   $('#trade-body').addEventListener('change', readTradeForm);
   $('#btn-trade-send').addEventListener('click', sendTrade);
-  $('#btn-trade-with').addEventListener('click', () => openTrade(app.sheet));
-  $('#results-actions').addEventListener('click', e => {
-    const b = e.target.closest('[data-host]');
-    if (b) act(b.dataset.host);
-  });
-
-  document.addEventListener('click', e => {
-    const closer = e.target.closest('[data-close]');
-    const modal = e.target.classList?.contains('modal') ? e.target : closer?.closest('.modal');
-    if (modal && (closer || e.target === modal)) closeModal(modal.id.replace('modal-', ''));
-  });
-  document.addEventListener('click', e => {
-    const c = e.target.closest('[data-copy]');
-    if (c) copyText(c.dataset.copy);
-  });
-  $('#card-pop').addEventListener('click', () => $('#card-pop').classList.add('hidden'));
-
-  document.addEventListener('click', e => {
-    const btn = e.target.closest('[data-action]');
-    if (!btn) return;
-    switch (btn.dataset.action) {
-      case 'leave':
-        if (game()?.phase === 'play' && !confirmTap(btn, t('confirm.leave'))) return;
-        closeAllModals();
-        leaveRoom();
-        break;
-      case 'lang':
-        setLang(getLang() === 'fr' ? 'en' : 'fr');
-        toast(t('toast.lang'), 'good', 1500);
-        break;
-      case 'rules': closeModal('menu'); closeModal('intro'); openModal('rules'); break;
-      case 'mute': setMuted(!isMuted()); updateMuteButtons(); if (!isMuted()) sfx.turn(); break;
-      case 'chat': toggleDrawer(); break;
-      case 'voice': if (voice.on) voice.leave(); else voice.join(); break;
-      case 'mic': voice.toggleMute(); break;
-      case 'trade': openTrade(); break;
-      case 'intro': if (game()) showIntro(); else openModal('rules'); break;
-      case 'menu':
-        $('#btn-end-game').classList.toggle('hidden', !isHost());
-        openModal('menu');
-        break;
-      case 'fullscreen':
-        if (document.fullscreenElement) document.exitFullscreen?.();
-        else document.documentElement.requestFullscreen?.().catch(() => toast(t('toast.fullscreenNA'), 'error'));
-        closeModal('menu');
-        break;
-      case 'end-game':
-        if (!confirmTap(btn, t('confirm.end'))) return;
-        closeModal('menu');
-        act('lobby');
-        break;
-      default: break;
-    }
-  });
-
-  $$('.drawer .tab').forEach(el => el.addEventListener('click', () => setDrawerTab(el.dataset.tab)));
-  $('#chat-form').addEventListener('submit', e => {
-    e.preventDefault();
-    const input = $('#chat-input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    act('chat', { text });
-  });
-  $('#reactions').addEventListener('click', e => {
-    const b = e.target.closest('[data-react]');
-    if (b) act('react', { emoji: b.dataset.react });
-  });
-
-  // keyboard: R/space roll, B buy, A auction, E end turn, T chat
-  document.addEventListener('keydown', e => {
-    if (e.target.matches('input, textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') {
-      const open = $$('.modal').filter(m => !m.classList.contains('hidden')).pop();
-      if (open) closeModal(open.id.replace('modal-', ''));
-      else if (app.drawerOpen) toggleDrawer(false);
-      return;
-    }
-    const k = e.key.toLowerCase();
-    if (k === 'v' && voice.on) { voice.toggleMute(); return; }
-    const g = game();
-    if (!g || $$('.modal').some(m => !m.classList.contains('hidden'))) return;
-    if ((k === 'r' || k === ' ') && g.canRoll) { e.preventDefault(); if (!app.rolling) act('roll'); } else if (k === 'b' && g.canBuy) act('buy');
-    else if (k === 'a' && g.canDecline) act('decline');
-    else if (k === 'e' && g.canEnd) act('endTurn');
-    else if (k === 't') toggleDrawer();
-  });
-
+  $('#btn-trade-with').addEventListener('click', () => openTrade(G.sheet));
+  $('#card-pop').addEventListener('click', hideCard);
+  new ResizeObserver(layoutBoard).observe($('.stage'));
   window.addEventListener('resize', layoutBoard);
-  document.addEventListener('visibilitychange', () => {
-    keepAwake(document.body.dataset.screen === 'game');
-    if (!document.hidden) document.title = t('title.page');
-  });
-  window.addEventListener('pageshow', () => {
-    if (app.session && !usePolling && (!app.es || app.es.readyState === EventSource.CLOSED)) connect();
-  });
 }
 
-function boot() {
-  wire();
-  loadInfo();
-  document.title = t('title.page');
-  const params = new URLSearchParams(location.search);
-  const roomParam = (params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-  const tabSession = loadTabSession();
-  showScreen('home');
-  if (tabSession && (!roomParam || roomParam === tabSession.code)) {
-    app.session = tabSession;
-    recheck();
-    return;
-  }
-  if (roomParam) {
-    $('#code-input').value = roomParam;
-    const name = $('#name-input');
-    if (name.value) toast(t('toast.pressJoin', { code: roomParam }), 'info', 3000);
-    else { name.focus(); toast(t('toast.enterNameJoin', { code: roomParam }), 'info', 3500); }
-  }
-}
+// ================================================================
+// go
+// ================================================================
 
-boot();
+sh = createShell({
+  game: 'monopoly',
+  title: 'title.page',
+  settings: SETTINGS_UI,
+  hasEffects: true,
+  lobbyExtra: s => `<span class="lobby-tip">${gi('coins')}<span>${esc(t('lobby.tip', { amount: money(s.settings?.startCash ?? 1500) }))}</span></span>`,
+  // the server sends bare numbers; a player reads money
+  errorParams: p => ({ ...p, amount: p?.amount != null ? money(p.amount) : undefined, min: p?.min != null ? money(p.min) : undefined }),
+  onState: renderState,
+  onScreen: () => { layoutBoard(); $('.mono').scrollTop = 0; },   // (back to the board, not where the players were left)
+  onRelabel: relabel,
+  onModalClose: name => {
+    if (name === 'deed') G.deed = null;
+    if (name === 'player') G.sheet = null;
+    if (name === 'trade') G.trade = null;
+  },
+  onKey,
+  anchorFor,
+});
+wire();
