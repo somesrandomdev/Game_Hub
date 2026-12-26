@@ -49,6 +49,13 @@ test('cannot say own secret word in clue; tie triggers runoff then skips on seco
   const word = g.secretWordFor(first);
   assert.throws(() => g.submitClue(first, word.en), err => err.code === 'wordForbidden');
   assert.throws(() => g.submitClue(first, `very ${word.fr}!`), err => err.code === 'wordForbidden');
+  // Multi-word secret phrases (e.g. "Lunettes de soleil", "Ice cream") must also be blocked inside longer clues
+  const multiIdx = PAIRS.findIndex(([enA, enB, frA, frB]) => [enA, enB, frA, frB].some(w => w.includes(' ')));
+  assert.ok(multiIdx >= 0);
+  const gm = new UndercoverGame(['p1', 'p2', 'p3'], { undercovers: 1, mrWhite: 0 }, { rng: () => multiIdx / PAIRS.length });
+  const mw = gm.secretWordFor(gm.currentSpeaker);
+  assert.throws(() => gm.submitClue(gm.currentSpeaker, `very ${mw.fr}!`), err => err.code === 'wordForbidden');
+  assert.throws(() => gm.submitClue(gm.currentSpeaker, `my ${mw.en} here`), err => err.code === 'wordForbidden');
 
   for (let i = 0; i < 4; i++) g.submitClue(g.currentSpeaker, `clue ${i}`);
   assert.equal(g.stage, 'vote');

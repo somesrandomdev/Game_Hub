@@ -169,7 +169,7 @@ class UndercoverGame {
       const clean = normWord(text);
       for (const w of [word.en, word.fr]) {
         const nw = normWord(w);
-        if (nw && (clean === nw || clean.split(' ').includes(nw))) {
+        if (nw && ` ${clean} `.includes(` ${nw} `)) {
           throw new GameError('wordForbidden');
         }
       }
