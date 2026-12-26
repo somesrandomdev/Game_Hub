@@ -301,12 +301,13 @@ function put(el, x, y, slide = true) {
   const to = `${x.toFixed(3)},${y.toFixed(3)}`;
   if (was === to) return;
   el.dataset.at = to;
-  const u = unit();
-  const css = (a, b) => `translate(${(a * u).toFixed(2)}px, ${(b * u).toFixed(2)}px)`;
-  el.style.transform = css(x, y);
+  // Position in board units (--u) so resizing or rotating the screen keeps every pawn on its square.
+  el.style.transform = `translate(calc(var(--u) * ${x.toFixed(3)}), calc(var(--u) * ${y.toFixed(3)}))`;
   if (slide && was && !document.hidden) {
+    const u = unit();
+    const px = (a, b) => `translate(${(a * u).toFixed(2)}px, ${(b * u).toFixed(2)}px)`;
     const [ox, oy] = was.split(',').map(Number);
-    el.animate([{ transform: css(ox, oy) }, { transform: css(x, y) }], { duration: 150, easing: 'ease-out' });
+    el.animate([{ transform: px(ox, oy) }, { transform: px(x, y) }], { duration: 150, easing: 'ease-out' });
   }
 }
 

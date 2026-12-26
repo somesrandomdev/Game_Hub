@@ -82,12 +82,12 @@ module.exports = {
     return true;
   },
 
-  schedule(room, { plan, at }) {
+  schedule(room, { plan, at, scale = 1 }) {
     const g = room.game;
     if (g.phase !== 'play') return;
     const member = id => room.members.get(id);
     const away = mm => mm && !mm.isBot && (!mm.connected || mm.autoplay);
-    const awayAt = (key, mm) => plan(key, () => Math.max(Date.now() + 1200, (mm.disconnectedAt || 0) + AWAY_GRACE_MS));
+    const awayAt = (key, mm) => plan(key, () => Math.max(Date.now() + 1200 * scale, (mm.disconnectedAt || 0) + AWAY_GRACE_MS * scale));
 
     if (g.endsAt) at(g.endsAt, () => { if (g.checkTime()) room.broadcast(); });
 
@@ -100,7 +100,7 @@ module.exports = {
         if (a.out.includes(pid) || a.bidder === pid || !mm) continue;
         if (mm.isBot) {
           const mood = plan(`mood:${g.id}:${a.id}:${pid}`, () => 0.8 + Math.random() * 0.45);
-          at(plan(`bid:${g.id}:${a.id}:${a.bids}:${pid}`, () => Date.now() + 900 + Math.random() * 2200), () => {
+          at(plan(`bid:${g.id}:${a.id}:${a.bids}:${pid}`, () => Date.now() + (900 + Math.random() * 2200) * scale), () => {
             if (g.auction !== a || a.out.includes(pid) || a.bidder === pid) return;
             const amount = nextBid(g, pid, mood);
             if (amount) g.bid(pid, amount); else g.passAuction(pid);
@@ -120,11 +120,11 @@ module.exports = {
       const to = member(t.to);
       const done = fn => () => { if (g.trade === t) { fn(); room.broadcast(); } };
       if (to?.isBot) {
-        at(plan(`trade:${g.id}:${t.id}`, () => Date.now() + 1400 + Math.random() * 1600), done(() => g.respondTrade(t.to, judgeTrade(g, t.to, t))));
+        at(plan(`trade:${g.id}:${t.id}`, () => Date.now() + (1400 + Math.random() * 1600) * scale), done(() => g.respondTrade(t.to, judgeTrade(g, t.to, t))));
       } else if (away(to)) {
         at(awayAt(`tradeAway:${g.id}:${t.id}`, to), done(() => g.respondTrade(t.to, false)));
       }
-      if (member(t.from)?.isBot) at(t.at + BOT_TRADE_WAIT_MS, done(() => g.cancelTrade(t.from)));
+      if (member(t.from)?.isBot) at(t.at + BOT_TRADE_WAIT_MS * scale, done(() => g.cancelTrade(t.from)));
     }
 
     // whoever the game is waiting on: a bot, an absent player, or the turn timer
@@ -133,7 +133,7 @@ module.exports = {
       const mm = member(actor);
       const key = `act:${g.id}:${g.seq}`;
       if (mm?.isBot) {
-        at(plan(key, () => Date.now() + pause(g)), () => autoAct(room, actor, { bot: true }));
+        at(plan(key, () => Date.now() + pause(g) * scale), () => autoAct(room, actor, { bot: true }));
       } else if (away(mm)) {
         at(awayAt(`${key}:away`, mm), () => autoAct(room, actor, { bot: false }));
       } else if (g.settings.turnTimer > 0) {

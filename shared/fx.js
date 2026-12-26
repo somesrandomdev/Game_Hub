@@ -7,7 +7,7 @@
 // flights across the screen (motion.gentle); bursts, callouts and sounds stay.
 const systemCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let stored = null;
-try { stored = localStorage.getItem('uno.fx'); } catch { /* storage blocked */ }
+try { stored = localStorage.getItem('gn.fx') ?? localStorage.getItem('uno.fx'); } catch { /* storage blocked */ }
 export const motion = { reduced: stored === 'off', gentle: systemCalm };
 const mark = () => {
   document.documentElement.classList.toggle('calm', motion.reduced);
@@ -18,7 +18,7 @@ mark();
 export function setEffects(on) {
   motion.reduced = !on;
   mark();
-  try { localStorage.setItem('uno.fx', on ? 'on' : 'off'); } catch { /* ignore */ }
+  try { localStorage.setItem('gn.fx', on ? 'on' : 'off'); } catch { /* ignore */ }
 }
 
 export function toast(text, kind = 'info', ms = 2600) {

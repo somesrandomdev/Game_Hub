@@ -4,7 +4,7 @@
 let ctx = null;
 let master = null;
 let muted = false;
-try { muted = localStorage.getItem('uno.muted') === '1'; } catch { /* storage blocked */ }
+try { muted = (localStorage.getItem('gn.muted') ?? localStorage.getItem('uno.muted')) === '1'; } catch { /* storage blocked */ }
 
 function audio() {
   if (!ctx) {
@@ -47,8 +47,12 @@ function roomTail(ac, seconds) {
   return buf;
 }
 
-// Browsers only allow audio after a user gesture.
-document.addEventListener('pointerdown', () => audio(), { once: true });
+// Browsers (especially iOS Safari) only allow audio after a user gesture.
+const unlock = () => {
+  if (!audio()) return;
+  for (const ev of ['pointerdown', 'touchend', 'keydown']) document.removeEventListener(ev, unlock);
+};
+for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, unlock, { passive: true });
 
 function tone(freq, { at = 0, dur = 0.12, type = 'sine', vol = 0.25, to = null, attack = 0.005 } = {}) {
   const ac = audio();
@@ -175,5 +179,5 @@ export const sfx = {
 export function isMuted() { return muted; }
 export function setMuted(v) {
   muted = Boolean(v);
-  try { localStorage.setItem('uno.muted', muted ? '1' : '0'); } catch { /* ignore */ }
+  try { localStorage.setItem('gn.muted', muted ? '1' : '0'); } catch { /* ignore */ }
 }

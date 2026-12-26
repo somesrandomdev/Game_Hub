@@ -10,7 +10,21 @@ import { $, $$, esc, avatarHtml, store, sleep } from '/shared/util.js';
 import { t, has, money, sqName, sqShort } from './i18n.js';
 import { createShell } from '/shared/shell.js';
 
-const BOARD = await (await fetch('board.json')).json();
+async function loadBoard() {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch('board.json');
+      if (res.ok) return await res.json();
+    } catch { /* retry transient Wi-Fi blip */ }
+    await sleep(350 * (attempt + 1));
+  }
+  const box = document.createElement('div');
+  box.className = 'conn-banner';
+  box.textContent = t('err.connection');
+  document.body.appendChild(box);
+  throw new Error('Could not load board.json');
+}
+const BOARD = await loadBoard();
 const SQ = BOARD.squares;
 const GROUP_SQ = {};
 for (const sq of SQ) if (sq.group) (GROUP_SQ[sq.group] ||= []).push(sq.i);
@@ -1389,7 +1403,7 @@ async function onAct(btn) {
 const anchorFor = id => $(`#players [data-pid="${id}"]`) || null;
 
 function wire() {
-  for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', gi(el.dataset.icon));
+  for (const el of $$('[data-icon]')) el.insertAdjacentHTML('afterbegin', markOf(el.dataset.icon));
   buildBoard();
   setFaces(null);
   const trade = $('#btn-trade');

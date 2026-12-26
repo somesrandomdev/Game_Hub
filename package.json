@@ -1,12 +1,12 @@
 {
   "name": "game-night",
   "version": "1.0.0",
-  "description": "LAN multiplayer board and card games in the browser (UNO, Monopoly, Ludo). Zero dependencies, works offline on Wi-Fi or a hotspot.",
+  "description": "LAN multiplayer board, card and party games in the browser (UNO, Monopoly, Ludo, Les Dames, 3 Pions, Undercover). Zero dependencies, works offline on Wi-Fi or a hotspot.",
   "main": "server.js",
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/server.test.js test/i18n.test.js test/hub-i18n.test.js uno/test/game.test.js uno/test/i18n.test.js monopoly/test/game.test.js monopoly/test/i18n.test.js ludo/test/game.test.js ludo/test/i18n.test.js"
+    "test": "node --test test/server.test.js test/i18n.test.js test/hub-i18n.test.js uno/test/game.test.js uno/test/i18n.test.js monopoly/test/game.test.js monopoly/test/i18n.test.js ludo/test/game.test.js ludo/test/i18n.test.js checkers/test/game.test.js checkers/test/i18n.test.js morpion3/test/game.test.js morpion3/test/i18n.test.js undercover/test/game.test.js undercover/test/i18n.test.js"
   },
   "engines": {
     "node": ">=18"

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1615">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/shared/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/shared/icon.svg">
+  <title>3 Pions Night</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%23fffcf5' stroke='%231d1a16' stroke-width='4'/%3E%3Cpath d='M16 16h32v32H16zM16 32h32M32 16v32M16 16l32 32M48 16L16 48' stroke='%234a443c' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='%23ef4444' stroke='%231d1a16' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='6.5' fill='%23f5be18' stroke='%231d1a16' stroke-width='2'/%3E%3Ccircle cx='48' cy='48' r='6.5' fill='%232979e6' stroke='%231d1a16' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/shared/base.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <template id="game-screen">
+    <div data-slot="home" class="m3-logo">
+      <div class="logo-pawns" aria-hidden="true">
+        <i class="lp red"></i>
+        <i class="lp yellow"></i>
+        <i class="lp blue"></i>
+      </div>
+      <h1 class="logo-word"><b data-i18n="brand.main"></b><span>night</span></h1>
+    </div>
+
+    <div class="m3">
+      <div class="stage">
+        <div class="board-wrap">
+          <div id="board" class="board" data-i18n-aria="board.label">
+            <svg id="board-art" viewBox="0 0 300 300" aria-hidden="true" focusable="false"></svg>
+            <div id="nodes" class="nodes"></div>
+            <div id="chip-opp" class="yard-name top"></div>
+            <div id="chip-me" class="yard-name bottom"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock" id="control">
+        <div id="dock-pawn" class="dock-pawn" aria-hidden="true"></div>
+        <div class="dock-body">
+          <div class="say">
+            <p id="turn-line" class="turn-line"></p>
+            <p id="status" class="status" role="status"></p>
+            <p id="explain" class="explain"></p>
+          </div>
+          <div id="timer" class="timer hidden" aria-hidden="true"><i></i></div>
+          <div class="dock-actions">
+            <button id="btn-next" class="btn primary sm hidden" type="button"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="side">
+        <section class="panel">
+          <h2 class="panel-title"><span data-i18n="side.players"></span><span id="target-pill" class="pill muted"></span></h2>
+          <ol id="standings" class="standings"></ol>
+        </section>
+      </div>
+    </div>
+
+    <div id="modal-results" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-box" tabindex="-1">
+        <div id="results-body"></div>
+        <div id="results-actions" class="modal-actions"></div>
+      </div>
+    </div>
+
+    <div id="modal-intro" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="intro-title">
+      <div class="modal-box intro-box" tabindex="-1">
+        <h2 id="intro-title" data-i18n="intro.title"></h2>
+        <div id="intro-you" class="intro-you"></div>
+        <ol class="intro-steps" data-i18n-html="intro.steps"></ol>
+        <div class="modal-actions">
+          <button class="btn primary big" type="button" data-close data-i18n="intro.go"></button>
+          <button class="btn" type="button" data-action="rules" data-i18n="intro.more"></button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

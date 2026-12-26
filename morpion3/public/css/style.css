@@ -1,0 +1,401 @@
+/* =========================================================
+   3 Pions Night: Ludo Night's playful printed-board style,
+   glossy pawns, yellow landing pads, and compact 3-zone layout.
+   ========================================================= */
+
+.red { --pc: var(--red); }
+.green { --pc: var(--green); }
+.yellow { --pc: var(--yellow); }
+.blue { --pc: var(--blue); }
+
+/* ---------- home logo (matching Ludo Night) ---------- */
+.m3-logo { text-align: center; padding-top: var(--s3); }
+.logo-pawns { display: flex; justify-content: center; align-items: flex-end; gap: 12px; height: 82px; margin-bottom: 2px; }
+.lp { width: 50px; height: 66px; display: block; animation: hopIn .7s var(--ease-out) both; }
+.lp:nth-child(2) { animation-delay: .1s; transform: translateY(-6px); }
+.lp:nth-child(3) { animation-delay: .2s; }
+@keyframes hopIn {
+  from { opacity: 0; translate: 0 36px; }
+  55% { opacity: 1; translate: 0 -14px; }
+  78% { translate: 0 2px; }
+  to { translate: 0 0; }
+}
+html.calm .lp, html.gentle .lp { animation: none; }
+.logo-word {
+  margin: 0;
+  font: 900 clamp(44px, 11vw, 60px)/1 var(--font-card);
+  letter-spacing: -.02em;
+  rotate: -3deg;
+  -webkit-text-stroke: 3px var(--dark);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 var(--dark), 0 12px 30px rgba(0, 0, 0, .45);
+}
+.logo-word b { color: var(--gold-hi); font-weight: 900; }
+.logo-word span {
+  display: block; margin-top: 10px;
+  font: 800 var(--text-lg)/1 var(--font-display);
+  letter-spacing: .4em; margin-right: -.4em; text-transform: uppercase;
+  color: var(--gold-hi); -webkit-text-stroke: 0; text-shadow: none;
+}
+
+/* ---------- layout: exact Ludo 3-zone grid (stage | dock | side) ---------- */
+.m3 {
+  flex: 1; min-height: 0; min-width: 0;
+  display: grid;
+  grid-template-areas: "stage" "dock" "side";
+  grid-template-rows: max-content max-content minmax(120px, 1fr);
+  justify-items: center;
+  padding: 0 max(var(--s2), env(safe-area-inset-right)) max(var(--s2), env(safe-area-inset-bottom)) max(var(--s2), env(safe-area-inset-left));
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.m3 > * { min-width: 0; }
+.board, .dock, .side { width: min(100%, calc(100dvh - 300px), 56dvh); }
+.stage { grid-area: stage; display: grid; width: 100%; min-width: 0; min-height: 0; padding: 18px 0; }
+.board-wrap { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; }
+
+@media (orientation: landscape), (min-width: 1000px) {
+  .m3 {
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 32vw, 380px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "stage dock" "stage side";
+    justify-items: stretch;
+    column-gap: var(--s3);
+  }
+  .stage { padding: 22px var(--s2); }
+  .board { width: min(100%, calc(100dvh - 128px), 560px); }
+  .dock, .side { width: 100%; }
+}
+
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 900px) {
+  .m3 { grid-template-columns: auto minmax(0, 1fr); }
+  .stage { width: calc(100dvh - 66px); padding: 16px 0; }
+  .board { width: min(100%, calc(100dvh - 102px)); }
+}
+
+/* ---------- printed cream board (Ludo DNA) ---------- */
+.board {
+  --ink: #1d1a16;
+  position: relative;
+  aspect-ratio: 1;
+  touch-action: manipulation;
+  user-select: none;
+  color: var(--dark);
+}
+#board-art {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; display: block;
+  filter: drop-shadow(0 6px 0 rgba(7, 16, 15, .56)) drop-shadow(0 18px 34px rgba(0, 0, 0, .54));
+}
+.b-frame { fill: var(--cream); stroke: var(--ink); stroke-width: 4.5; }
+.track-halo { stroke: #f1ead9; stroke-width: 13; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.track { stroke: #464038; stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.lit-halo { stroke: var(--ink); stroke-width: 14; stroke-linecap: round; }
+.lit-track { stroke: var(--gold); stroke-width: 9; stroke-linecap: round; }
+.win-halo { stroke: var(--ink); stroke-width: 19; stroke-linecap: round; }
+.win-beam { stroke: var(--gold-hi); stroke-width: 12; stroke-linecap: round; filter: drop-shadow(0 0 10px rgba(242, 182, 50, .9)); }
+.spot { fill: #f5efe2; stroke: #464038; stroke-width: 3.5; }
+.spot.center { fill: #fff2c6; }
+.spot-in { fill: #ddd2bd; }
+
+/* ---------- tiny Ludo-style player chips on board edges ---------- */
+.yard-name {
+  position: absolute; left: 50%; z-index: 12;
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: calc(100% - 24px); height: 28px;
+  padding: 0 10px 0 4px;
+  background: rgba(10, 22, 20, .92); color: #fbf7ee;
+  border: 1.5px solid rgba(255, 248, 232, .22); border-radius: 99px;
+  font-size: 12px; font-weight: 800; line-height: 1; white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, .12), 0 4px 12px rgba(0, 0, 0, .48);
+  pointer-events: none;
+  transition: box-shadow var(--t-state) ease, border-color var(--t-state) ease, transform var(--t-state) ease;
+}
+.yard-name.top { top: 0; translate: -50% -50%; }
+.yard-name.bottom { bottom: 0; translate: -50% 50%; }
+.yard-name.empty { display: none; }
+.yard-name.me { background: var(--gold-grad); color: var(--dark); border-color: rgba(255, 240, 190, .85); }
+.yard-name.turn {
+  border-color: var(--pc, var(--gold));
+  box-shadow: 0 0 0 2px var(--pc, var(--gold)), 0 0 16px color-mix(in srgb, var(--pc, var(--gold)) 65%, transparent), 0 4px 12px rgba(0, 0, 0, .45);
+}
+.yard-name .avatar { width: 18px; height: 18px; font-size: 10px; border-width: 1.5px; flex: none; }
+.yard-name .av-bot { width: 13px; height: 13px; right: -5px; bottom: -4px; }
+.yard-name .av-bot .icon { width: 8px; height: 8px; }
+.yard-name:has(.av-bot) .yn-text { margin-left: 3px; }
+.yn-text { overflow: hidden; text-overflow: ellipsis; }
+.yn-dots { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; flex: none; }
+.yn-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--pc);
+  border: 1.5px solid #1d1a16;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6);
+  transition: opacity var(--t-state) ease, background-color var(--t-state) ease, transform var(--t-state) ease;
+}
+.yn-dot.placed {
+  background: transparent;
+  border-color: rgba(255, 248, 232, .42);
+  box-shadow: none;
+  transform: scale(.86);
+}
+.yard-name.me .yn-dot.placed { border-color: rgba(23, 22, 20, .38); }
+
+/* ---------- nodes & glossy Ludo pawns ---------- */
+.nodes { position: absolute; inset: 0; }
+.node {
+  position: absolute;
+  width: 24%; height: 24%;
+  transform: translate(-50%, -50%);
+  border: 0; padding: 0; background: none; border-radius: 50%;
+  display: grid; place-items: center;
+  cursor: default;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
+}
+.node.can-place, .node.selectable, .node.target { cursor: pointer; z-index: 6; }
+.node:focus-visible { outline: none; }
+.node:focus-visible::before {
+  content: ""; position: absolute; inset: 14%; border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--focus), 0 0 0 5.5px rgba(23, 22, 20, .72);
+  pointer-events: none; z-index: 10;
+}
+
+/* Phase 1: cheerful open dashed rings */
+.node.can-place::after {
+  content: "";
+  width: 46%; height: 46%; border-radius: 50%;
+  border: 3px dashed rgba(29, 26, 22, .45);
+  background: rgba(255, 240, 178, .55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .08);
+  transition: transform var(--t-press) var(--ease-over), background-color var(--t-press) ease, border-color var(--t-press) ease;
+}
+@media (hover: hover) {
+  .node.can-place:hover::after {
+    transform: scale(1.16);
+    background: var(--gold-grad);
+    border-color: #1d1a16;
+  }
+}
+.node.can-place:active::after { transform: scale(.96); }
+
+/* Phase 2: bright yellow Ludo landing pads */
+.node.target::after {
+  content: "";
+  width: 56%; height: 56%; border-radius: 50%;
+  background: var(--gold-grad);
+  border: 3px solid #1d1a16;
+  box-shadow: 0 0 18px rgba(242, 182, 50, .92), 0 4px 10px rgba(0, 0, 0, .28);
+  animation: padPulse 1.05s ease-in-out infinite;
+}
+@keyframes padPulse {
+  0%, 100% { transform: scale(.92); }
+  50% { transform: scale(1.08); }
+}
+html.calm .node.target::after, html.gentle .node.target::after { animation: none; }
+
+/* Glossy Ludo pawn */
+.pawn-wrap {
+  position: relative;
+  width: 82%; height: 88%;
+  pointer-events: none;
+}
+.pawn { display: block; overflow: visible; }
+.pawn path {
+  fill: var(--pc);
+  stroke: #1d1a16;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  stroke-width: clamp(2px, .75vw, 3px);
+}
+.pawn .shine { fill: rgba(255, 255, 255, .52); stroke: none; }
+
+.p-shadow {
+  position: absolute;
+  left: 50%; top: 82%; width: 64%; height: 22%;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: #1d1a16;
+  opacity: .28;
+  transition: width var(--t-state) ease, height var(--t-state) ease, background var(--t-state) ease, box-shadow var(--t-state) ease, opacity var(--t-state) ease;
+}
+.p-body {
+  position: absolute;
+  left: 50%; bottom: 16%; width: 70%;
+  translate: -50% 0;
+  transform-origin: 50% 100%;
+  transition: translate var(--t-state) var(--ease-over), scale var(--t-state) var(--ease-over);
+}
+
+/* Movable pawn lifted on a bright yellow Ludo pad */
+.node.selectable .p-shadow, .node.selected .p-shadow {
+  width: 86%; height: 38%;
+  background: var(--gold-grad);
+  border: 2.5px solid #1d1a16;
+  box-shadow: 0 0 14px rgba(242, 182, 50, .9), 0 3px 5px rgba(0, 0, 0, .35);
+  opacity: 1;
+}
+.node.selectable .p-body { translate: -50% -18%; }
+@media (hover: hover) {
+  .node.selectable:hover .p-body { translate: -50% -26%; }
+}
+.node.selectable:active .p-body { translate: -50% -10%; }
+.node.selected { z-index: 9; }
+.node.selected .p-shadow {
+  width: 94%; height: 42%;
+  box-shadow: 0 0 0 3px rgba(255, 252, 245, .92), 0 0 22px rgba(255, 227, 142, 1), 0 4px 8px rgba(0, 0, 0, .35);
+}
+.node.selected .p-body { translate: -50% -30%; scale: 1.08; }
+
+/* Winning pawns celebrate */
+.node.win { z-index: 8; }
+.node.win .p-shadow {
+  width: 88%; height: 38%;
+  background: var(--gold-grad);
+  border: 2.5px solid #1d1a16;
+  box-shadow: 0 0 20px rgba(242, 182, 50, 1);
+  opacity: 1;
+}
+.node.win .p-body { animation: winBounce .85s var(--ease-out) infinite; }
+@keyframes winBounce {
+  0%, 100% { translate: -50% -12%; scale: 1.06; }
+  45% { translate: -50% -28%; scale: 1.1; }
+}
+html.calm .node.win .p-body, html.gentle .node.win .p-body { animation: none; translate: -50% -16%; scale: 1.06; }
+
+/* ---------- compact Ludo-style dock with chunky pawn emblem ---------- */
+.dock {
+  grid-area: dock;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--panel-bg);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--lift), var(--shadow);
+  transition: box-shadow var(--t-state) ease;
+}
+.dock.my-turn {
+  box-shadow: var(--lift), 0 0 0 2px var(--mine, var(--gold)), 0 0 30px color-mix(in srgb, var(--mine, var(--gold)) 45%, transparent), var(--shadow);
+}
+.dock-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--s3); min-width: 0; }
+
+.dock-pawn {
+  flex: none;
+  position: relative;
+  width: 72px; height: 72px;
+  display: grid; place-items: center;
+  background: linear-gradient(165deg, #fffdf8 0%, #f5efe2 62%, #e6dcc7 100%);
+  border: 1.5px solid rgba(29, 26, 22, .24);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 -5px 0 rgba(29, 26, 22, .16),
+    inset 0 2px 0 rgba(255, 255, 255, .95),
+    0 8px 20px rgba(0, 0, 0, .44),
+    0 2px 4px rgba(0, 0, 0, .32);
+  transition: box-shadow var(--t-state) ease, transform var(--t-state) var(--spring);
+}
+.dock-pawn::before {
+  content: "";
+  position: absolute; bottom: 11px; left: 50%; translate: -50% 0;
+  width: 34px; height: 10px; border-radius: 50%;
+  background: rgba(29, 26, 22, .22);
+}
+.dock-pawn .pawn { position: relative; width: 38px; height: 50px; translate: 0 -2px; }
+.dock-pawn .pawn path { stroke-width: 2.2px; }
+.dock-pawn.ready {
+  box-shadow:
+    inset 0 -5px 0 rgba(29, 26, 22, .14),
+    inset 0 2px 0 rgba(255, 255, 255, .95),
+    0 0 0 2px var(--pc, var(--gold)),
+    0 0 24px color-mix(in srgb, var(--pc, var(--gold)) 65%, transparent),
+    0 10px 22px rgba(0, 0, 0, .5);
+}
+.dock-pawn.ready .pawn { translate: 0 -5px; }
+.dock-pawn.beckon { animation: beckon .7s var(--ease-out) 1; }
+@keyframes beckon { 30% { translate: 0 -8px; rotate: -6deg; } 62% { translate: 0 1px; rotate: 3deg; } }
+html.calm .dock-pawn.beckon, html.gentle .dock-pawn.beckon { animation: none; }
+.dock-pawn.draw { gap: 0; display: flex; align-items: center; justify-content: center; }
+.dock-pawn.draw .pawn { width: 26px; height: 34px; margin: 0 -4px; }
+
+.say { flex: 1 1 0; min-width: min(100%, 12rem); min-height: 0; }
+.turn-line {
+  margin: 0; display: flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: var(--track-caps); color: var(--ink-2);
+  white-space: nowrap; overflow: hidden;
+}
+.turn-line > span { overflow: hidden; text-overflow: ellipsis; }
+.dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--pc, var(--gold));
+  border: 1.5px solid rgba(255, 255, 255, .85);
+  box-shadow: 0 0 6px var(--pc, var(--gold));
+  flex: none;
+}
+.status { margin: 0; font: 800 var(--text-lg)/1.2 var(--font-display); overflow-wrap: anywhere; }
+.status.quiet { font: 600 var(--text-md)/1.3 var(--font); color: var(--ink-2); }
+.explain { margin: 2px 0 0; font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; }
+.explain:empty { display: none; }
+.timer { order: 1; flex: 1 0 100%; height: 6px; border-radius: 99px; background: rgba(5, 13, 12, .42); overflow: hidden; }
+.timer i { display: block; height: 100%; width: 100%; background: var(--gold-grad); border-radius: inherit; transform-origin: left; }
+.timer.low i { background: var(--danger); }
+.dock-actions { flex: none; display: flex; gap: 6px; }
+.dock-actions:not(:has(:not(.hidden))) { display: none; }
+
+/* ---------- slim standings panel (exact Ludo style) ---------- */
+.side {
+  grid-area: side;
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: grid; gap: var(--s2); align-content: start;
+  margin-top: var(--s2); padding: 2px 2px var(--s2);
+  scrollbar-width: thin;
+}
+.side .panel { padding: var(--s3); }
+.side .panel-title { font-size: var(--text-md); }
+.standings { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.standings li {
+  display: grid; grid-template-columns: 16px 34px minmax(0, 1fr) auto; align-items: center; gap: var(--s2);
+  min-height: 48px; padding: 6px 10px; border-radius: var(--r-md);
+  background: rgba(255, 248, 232, .055);
+  border: 1px solid var(--hairline);
+  transition: background-color var(--t-state) ease, border-color var(--t-state) ease;
+}
+.standings li.me { background: var(--warn-soft); border-color: rgba(242, 182, 50, .44); }
+.standings .rank { font: 800 var(--text-sm)/1 var(--font-display); color: var(--ink-2); text-align: center; font-variant-numeric: tabular-nums; }
+.standings .avatar { width: 28px; height: 28px; font-size: 12px; }
+.standings .av-bot { width: 15px; height: 15px; right: -6px; bottom: -5px; }
+.standings .av-bot .icon { width: 9px; height: 9px; }
+.st-main { min-width: 0; display: grid; gap: 2px; }
+.st-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-sub { display: flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.st-score { display: grid; justify-items: end; line-height: 1.1; }
+.st-score b { font: 900 var(--text-xl)/1 var(--font-card); font-variant-numeric: tabular-nums; }
+.st-score small { color: var(--ink-2); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---------- results modal tweaks ---------- */
+.results-title { margin-bottom: 4px; }
+.results-sub { color: var(--ink-2); margin-bottom: var(--s3); }
+.results-table .who { gap: 11px; }
+.results-table .who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- first game (exact Ludo intro-steps layout) ---------- */
+.intro-box { text-align: left; }
+.intro-box h2 { text-align: center; }
+.intro-you {
+  display: flex; align-items: center; gap: var(--s3);
+  margin-bottom: var(--s3); padding: var(--s2) var(--s3);
+  background: rgba(5, 13, 12, .34); border: 1px solid var(--hairline); border-radius: var(--r-md); font-weight: 700;
+}
+.intro-you:empty { display: none; }
+.intro-you .pawn { width: 32px; height: 42px; flex: none; }
+.intro-you .pawn path { stroke-width: 2.2px; }
+.intro-steps { margin: 0 0 var(--s4); padding: 0; list-style: none; counter-reset: step; display: grid; gap: var(--s2); }
+.intro-steps li { counter-increment: step; position: relative; padding-left: calc(26px + var(--s2)); line-height: 1.45; }
+.intro-steps li::before {
+  content: counter(step); position: absolute; left: 0; top: 1px;
+  width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--gold-grad); color: var(--dark);
+  font: 800 var(--text-sm)/1 var(--font-display);
+}
+.intro-steps b { color: var(--ink); }

@@ -47,16 +47,16 @@ module.exports = {
 
   // Bot turns, autopilot, the turn timer and UNO calls/catches. plan() keeps a value
   // across re-plans so re-planning never re-rolls dice.
-  schedule(room, { plan, at }) {
+  schedule(room, { plan, at, scale = 1 }) {
     const g = room.game;
     if (g.phase !== 'play') return;
     const cur = g.current;
     const m = room.members.get(cur);
     const key = `turn:${g.id}:${g.seq}`;
     if (m && m.isBot) {
-      at(plan(key, () => Date.now() + 650 + Math.random() * 700), () => autoMove(room, cur));
+      at(plan(key, () => Date.now() + (650 + Math.random() * 700) * scale), () => autoMove(room, cur));
     } else if (m && (!m.connected || m.autoplay)) {
-      at(plan(`${key}:away`, () => Math.max(Date.now() + 1200, (m.disconnectedAt || 0) + AWAY_GRACE_MS)), () => autoMove(room, cur, 'away'));
+      at(plan(`${key}:away`, () => Math.max(Date.now() + 1200 * scale, (m.disconnectedAt || 0) + AWAY_GRACE_MS * scale)), () => autoMove(room, cur, 'away'));
     } else if (g.settings.turnTimer > 0) {
       at(g.turnStartedAt + g.settings.turnTimer * 1000, () => autoMove(room, cur, 'timeout'));
     }
@@ -66,13 +66,13 @@ module.exports = {
       const vm = room.members.get(vid);
       if (vm && vm.isBot) {
         // bots usually pre-call UNO; when they forget they remember a bit later
-        at(plan(`unocall:${vid}:${vseq}`, () => Date.now() + 1500 + Math.random() * 2500), () => {
+        at(plan(`unocall:${vid}:${vseq}`, () => Date.now() + (1500 + Math.random() * 2500) * scale), () => {
           if (g.vulnerable.has(vid)) { g.callUno(vid); room.broadcast(); }
         });
       }
       const catchers = bots.filter(b => b.id !== vid);
       if (catchers.length) {
-        const when = plan(`catch:${vid}:${vseq}`, () => (Math.random() < 0.6 ? Math.max(Date.now(), g.vulnerableAt + UNO_GRACE_MS) + 200 + Math.random() * 1200 : null));
+        const when = plan(`catch:${vid}:${vseq}`, () => (Math.random() < 0.6 ? Math.max(Date.now(), g.vulnerableAt + UNO_GRACE_MS * scale) + (200 + Math.random() * 1200) * scale : null));
         if (when) {
           at(when, () => {
             if (!g.vulnerable.has(vid)) return;

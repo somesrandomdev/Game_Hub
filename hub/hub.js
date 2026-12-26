@@ -18,8 +18,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 
 addStrings(STRINGS);
 
-// the games' names are the same in both languages
-const GAME_NAMES = { uno: 'UNO', monopoly: 'Monopoly', ludo: 'Ludo' };
+// the games' names shown on room tags
+const GAME_NAMES = { uno: 'UNO', monopoly: 'Monopoly', ludo: 'Ludo', checkers: 'Les Dames', morpion3: '3 Pions', undercover: 'Undercover' };
 const PRIVACY_ICON = { locked: 'lock', approval: 'bell' };
 
 let info = null;

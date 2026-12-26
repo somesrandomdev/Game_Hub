@@ -8,6 +8,5 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Starting Game Night... (close this window to stop it)
-start "" http://localhost:3000
-node server.js 3000
+node server.js 3000 --open
 pause

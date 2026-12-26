@@ -55,10 +55,10 @@ module.exports = {
     }
   },
 
-  schedule(room, { plan, at }) {
+  schedule(room, { plan, at, scale = 1 }) {
     const g = room.game;
     if (g.phase === 'roundOver' && g.settings.autoNext) {
-      at(g.roundEndedAt + NEXT_ROUND_MS, () => {
+      at(g.roundEndedAt + NEXT_ROUND_MS * scale, () => {
         if (g.phase !== 'roundOver' || room.game !== g) return;
         for (const x of room.members.values()) {
           if (x.waiting) { g.addPlayer(x.id); x.waiting = false; }
@@ -77,9 +77,9 @@ module.exports = {
       const mm = room.members.get(pid);
       const key = `turn:${g.id}:${g.round}:${t.id}:${t.seq}`;
       if (!mm || mm.isBot) {
-        at(plan(key, () => Date.now() + pause(g, t)), () => autoAct(room, pid));
+        at(plan(key, () => Date.now() + pause(g, t) * scale), () => autoAct(room, pid));
       } else if (!mm.connected || mm.autoplay) {
-        at(plan(`${key}:away`, () => Math.max(Date.now() + 1000, (mm.disconnectedAt || 0) + AWAY_GRACE_MS)), () => autoAct(room, pid));
+        at(plan(`${key}:away`, () => Math.max(Date.now() + 1000 * scale, (mm.disconnectedAt || 0) + AWAY_GRACE_MS * scale)), () => autoAct(room, pid));
       } else if (g.settings.turnTimer > 0) {
         at(t.turnStartedAt + g.settings.turnTimer * 1000, () => {
           g.emit('timeout', { table: t.id, player: pid });

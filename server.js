@@ -12,6 +12,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 const { GameError, errorText, systemText } = require('./lib/messages');
 const { startTunnel } = require('./lib/tunnel');
 const { RateLimiter, clientIp, sameSecret, hostName } = require('./lib/guard');
@@ -21,6 +22,9 @@ const GAMES = Object.assign(Object.create(null), Object.fromEntries([
   require('./uno/src/plugin'),
   require('./monopoly/src/plugin'),
   require('./ludo/src/plugin'),
+  require('./checkers/src/plugin'),
+  require('./morpion3/src/plugin'),
+  require('./undercover/src/plugin'),
 ].map(g => [g.id, g])));
 
 // URL prefix -> folder. The hub page is at /, each game's client at /<id>/.
@@ -32,6 +36,7 @@ const STATIC = [
 const ARGS = process.argv.slice(2);
 const START_PORT = Number(ARGS.find(a => /^\d+$/.test(a)) || process.env.PORT || 3000);
 const ONLINE = ARGS.includes('--online');
+const OPEN_BROWSER = ARGS.includes('--open');
 const ALLOW_ANY_HOST = ARGS.includes('--allow-any-host') || process.env.ALLOW_ANY_HOST === '1';
 const MAX_ROOMS = 300;           // online, anyone with the link can create rooms
 const ROOMS_PER_DEVICE = 4;      // rooms one browser may hold open at once
@@ -43,7 +48,8 @@ const BACK_AFTER_MS = 3000;    // away at least this long before their return is
 const PIN_MAX_FAILS = 200;      // wrong codes for one code, ever: then the host sets a new one
 const TURNED_AWAY_MAX = 6;      // asks turned away from one address in ten minutes, before the address waits
 const MAX_REQUESTS = 8;          // people waiting for the host's yes, per room
-const TIMINGS = { hold: 20e3 };    // how long a waiting join request is held before "still waiting" (tests shorten it)
+const MAX_VOICE = 10;            // full-mesh WebRTC cap so mobile browsers stay responsive
+const TIMINGS = { hold: 20e3, botScale: 1 }; // hold: waiting join poll; botScale: tests speed up bot pauses
 const TICKET_MS = 20e3;          // a stream ticket lives this long, for one connection
 const MAX_CLIENTS = 6000;        // streams and polls, all rooms together
 const MAX_CLIENTS_PER_IP = 400;
@@ -79,8 +85,8 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
 };
 
-const GET_ROUTES = new Set(['stream', 'poll', 'info', 'games', 'room', 'rooms']);
-const POST_ROUTES = new Set(['create', 'join', 'check', 'ticket', 'action']);
+const GET_ROUTES = new Set(['stream', 'info', 'games', 'room', 'rooms']);
+const POST_ROUTES = new Set(['create', 'join', 'check', 'ticket', 'poll', 'action']);
 const rooms = new Map();
 const tickets = new Map();       // stream ticket -> { room, member, expiresAt }
 const limiter = new RateLimiter();
@@ -152,14 +158,25 @@ function ourHosts() {
   return ownNames;
 }
 
+function iceServers() {
+  const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  if (process.env.TURN_URL) {
+    const turn = { urls: process.env.TURN_URL.split(',').map(s => s.trim()).filter(Boolean) };
+    if (process.env.TURN_USER) turn.username = process.env.TURN_USER;
+    if (process.env.TURN_CREDENTIAL) turn.credential = process.env.TURN_CREDENTIAL;
+    if (turn.urls.length) list.push(turn);
+  }
+  return list;
+}
+
 // DNS rebinding: a page at evil.example can point its name at this computer, and the browser
 // then lets that page read the answers. So /api only answers under our own names.
 function hostAllowed(req, route) {
   if (ALLOW_ANY_HOST || route === '/api/info' || route === '/api/games') return true;
   const host = hostName(req.headers.host);
   if (HOSTED_URL) {
-    // On a hosting platform every request passes its router, which only forwards names of its own
-    return host === hostName(HOSTED_URL) || ourHosts().has(host) || Boolean(req.headers['x-forwarded-for']);
+    // Only trust the configured public host (or loopback/own addresses) — never a raw X-Forwarded-For header
+    return host === hostName(HOSTED_URL) || ourHosts().has(host);
   }
   return ourHosts().has(host) || host.endsWith('.trycloudflare.com') || (publicUrl && host === hostName(publicUrl));
 }
@@ -192,6 +209,7 @@ class Room {
     this.chat = [];
     this.timers = [];
     this.plans = new Map();
+    this.timePlans = new Set(); // keys in `plans` that store epoch timestamps (shifted on resume)
     this.colorIdx = 0;
     this.lastActive = Date.now();
     this.createdAt = Date.now();
@@ -433,19 +451,32 @@ class Room {
     for (const t of this.timers) clearTimeout(t);
     this.timers = [];
     const used = new Map();
+    const usedTimes = new Set();
+    const plannedKeys = new Map(); // timestamp value -> key(s) so at() marks real clocks explicitly
     const plan = (key, make) => {
       const v = this.plans.has(key) ? this.plans.get(key) : make();
       used.set(key, v);
+      if (this.timePlans.has(key)) usedTimes.add(key);
+      if (typeof v === 'number') {
+        const list = plannedKeys.get(v) || [];
+        list.push(key);
+        plannedKeys.set(v, list);
+      }
       return v;
     };
     const at = (time, fn) => {
+      const keys = plannedKeys.get(time);
+      if (keys) for (const k of keys) usedTimes.add(k);
       this.timers.push(setTimeout(() => this.safely(fn), Math.max(0, time - Date.now())));
     };
     const g = this.game;
 
     // on hold: no bot moves, no autopilot, no turn timers (they are shifted on resume)
-    if (g && this.anyoneConnected && !this.paused) this.kind.schedule(this, { plan, at });
-    else if (this.paused) for (const [k, v] of this.plans) used.set(k, v);
+    if (g && this.anyoneConnected && !this.paused) this.kind.schedule(this, { plan, at, scale: TIMINGS.botScale });
+    else if (this.paused) {
+      for (const [k, v] of this.plans) used.set(k, v);
+      for (const k of this.timePlans) usedTimes.add(k);
+    }
 
     // hand the crown over if the host has been gone a while
     const host = this.members.get(this.hostId);
@@ -462,6 +493,7 @@ class Room {
       }
     }
     this.plans = used;
+    this.timePlans = usedTimes;
   }
 
   // Off hold: every clock in the game moves on by the time it was stopped, so a turn timer
@@ -471,7 +503,10 @@ class Room {
     const ms = Date.now() - this.paused.at;
     this.paused = null;
     if (this.game && this.kind.shiftClock) this.kind.shiftClock(this.game, ms);
-    for (const [k, v] of this.plans) if (typeof v === 'number' && v > 1e12) this.plans.set(k, v + ms);
+    for (const k of this.timePlans) {
+      const v = this.plans.get(k);
+      if (typeof v === 'number') this.plans.set(k, v + ms);
+    }
   }
 
   handleAction(m, body) {
@@ -563,7 +598,7 @@ class Room {
         needHost();
         if (g && g.phase !== 'gameOver') throw new GameError('gameRunning');
         const ids = [...this.members.keys()];
-        if (ids.length < this.kind.minPlayers) throw new GameError('needTwoBot');
+        if (ids.length < this.kind.minPlayers) throw new GameError(this.kind.minPlayers > 2 ? 'needThreePlayers' : 'needTwoBot');
         if (ids.length > this.kind.maxPlayers) throw new GameError('tooManyPlayers', { max: this.kind.maxPlayers });
         for (const x of this.members.values()) x.waiting = false;
         this.paused = null;
@@ -614,10 +649,15 @@ class Room {
       }
       // Voice chat is peer to peer (WebRTC); the server only says who's in it and passes
       // the connection setup messages (offers, answers, ICE candidates) between browsers.
-      case 'voice':
-        m.voice = Boolean(body.on);
+      case 'voice': {
+        const want = Boolean(body.on);
+        if (want && !m.voice && [...this.members.values()].filter(x => x.voice).length >= MAX_VOICE) {
+          throw new GameError('voiceFull', { max: MAX_VOICE }, 409);
+        }
+        m.voice = want;
         m.voiceMuted = m.voice && Boolean(body.muted);
         break;
+      }
       case 'signal': {
         // only someone in the voice chat has anything to set up, a few times a second at most
         if (!m.voice) throw new GameError('voiceFirst');
@@ -920,8 +960,8 @@ class PollClient {
   }
 }
 
-function openPoll(req, res, url, ip) {
-  const cid = url.searchParams.get('cid');
+function openPoll(req, res, body, ip) {
+  const cid = typeof body.cid === 'string' ? body.cid : '';
   const known = cid && polls.get(cid);
   if (known) {
     // each answer is followed by the next poll at once, so this is counted loosely
@@ -930,7 +970,7 @@ function openPoll(req, res, url, ip) {
     known.hold(res);
     return;
   }
-  const t = admit(url.searchParams.get('ticket'), ip, res);
+  const t = admit(typeof body.ticket === 'string' ? body.ticket : '', ip, res);
   if (!t) return;
   req.socket.setTimeout(0);
   const client = new PollClient(t.room, t.member);
@@ -989,8 +1029,7 @@ async function handleApi(req, res, url, ip) {
   if (req.method === 'GET') {
     switch (route) {
       case 'stream': return openStream(req, res, url.searchParams.get('ticket'), ip);
-      case 'poll': return openPoll(req, res, url, ip);
-      case 'info': return json(res, 200, { addresses: HOSTED_URL ? [] : lanAddresses(), port: server.address().port, online: ONLINE, publicUrl });
+      case 'info': return json(res, 200, { addresses: HOSTED_URL ? [] : lanAddresses(), port: server.address().port, online: ONLINE, publicUrl, iceServers: iceServers() });
       case 'games':
         return json(res, 200, { games: Object.values(GAMES).map(g => ({ id: g.id, name: g.name, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers })) });
       case 'room': {
@@ -1148,6 +1187,8 @@ async function handleApi(req, res, url, ip) {
     return json(res, 200, { ticket });
   }
 
+  if (route === 'poll') return openPoll(req, res, body, ip);
+
   if (route === 'action') {
     const found = known();
     if (!found) return;
@@ -1215,6 +1256,23 @@ for (const event of ['uncaughtException', 'unhandledRejection']) {
   });
 }
 
+function openUrl(url) {
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]]
+      : ['xdg-open', [url]];
+  try { spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref(); } catch { /* ignore */ }
+}
+
+let activeTunnel = null;
+function shutdown() {
+  activeTunnel?.stop();
+  activeTunnel = null;
+  for (const r of [...rooms.values()]) r.destroy();
+  server.closeAllConnections?.();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
 function listen(port, attemptsLeft = 10) {
   server.once('error', err => {
     if (err.code === 'EADDRINUSE' && attemptsLeft > 0) {
@@ -1237,6 +1295,7 @@ function listen(port, attemptsLeft = 10) {
       console.log(`  Friends open:      http://${a.address}:${p}   [${a.iface}]${note}`);
     }
     console.log(`${line}\n  Press Ctrl+C to stop.\n`);
+    if (OPEN_BROWSER) openUrl(`http://localhost:${p}`);
     if (ONLINE) goOnline(p);
   });
 }
@@ -1250,9 +1309,13 @@ function goOnline(port) {
       const line = '='.repeat(56);
       console.log(`\n${line}\n  ONLINE! Friends anywhere can open:\n\n     ${url}\n\n  (it's also in the lobby, with a QR code)\n${line}\n`);
     },
-  }).catch(err => console.log(`  Online mode failed: ${err.message}\n  Playing on the same Wi-Fi still works.`));
+  }).then(t => { activeTunnel = t; })
+    .catch(err => console.log(`  Online mode failed: ${err.message}\n  Playing on the same Wi-Fi still works.`));
 }
 
-if (require.main === module) listen(START_PORT);
+if (require.main === module) {
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, shutdown);
+  listen(START_PORT);
+}
 
-module.exports = { server, rooms, Room, listen, GAMES, sweep, limiter, TIMINGS, PIN_MAX_FAILS, TURNED_AWAY_MAX };
+module.exports = { server, rooms, Room, listen, GAMES, sweep, limiter, TIMINGS, PIN_MAX_FAILS, TURNED_AWAY_MAX, MAX_VOICE };

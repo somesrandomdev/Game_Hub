@@ -3,7 +3,7 @@
 // Browsers only give out the microphone on https or localhost, so on a plain LAN
 // address (http://192.168.x.x) you can listen but not talk.
 
-const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+const DEFAULT_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const SPEAK_LEVEL = 0.035;   // RMS above this counts as talking
 const SPEAK_HOLD_MS = 350;   // keep the ring lit through short pauses
 
@@ -13,6 +13,7 @@ const SPEAK_HOLD_MS = 350;   // keep the ring lit through short pauses
 export function createVoice({ send, onChange, onSpeaking, notify }) {
   const peers = new Map(); // member id -> { pc, offerer, audio, queued: [] }
   const meters = new Map(); // member id -> { analyser, buf, lastLoud, on }
+  let iceServers = DEFAULT_ICE;
   let on = false;
   let muted = false;
   let stream = null;   // our microphone, null when listening only
@@ -46,8 +47,9 @@ export function createVoice({ send, onChange, onSpeaking, notify }) {
     meterTimer = setInterval(tick, 100);
     // the server only passes setup messages from players it knows are in the voice chat,
     // so the first offer has to wait for that to be on record
-    await report();
+    const ok = await report();
     if (!on) return;   // left again while the server was being told
+    if (ok === false) { leave(true); return; }
     sync(members, myId);
     onChange();
   }
@@ -88,7 +90,7 @@ export function createVoice({ send, onChange, onSpeaking, notify }) {
   }
 
   function connect(id, offerer) {
-    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const pc = new RTCPeerConnection({ iceServers });
     const peer = { pc, offerer, audio: null, queued: [] };
     peers.set(id, peer);
     if (stream) for (const tr of stream.getTracks()) pc.addTrack(tr, stream);
@@ -212,6 +214,7 @@ export function createVoice({ send, onChange, onSpeaking, notify }) {
     toggleMute,
     sync,
     onSignal,
+    setIceServers: list => { if (Array.isArray(list) && list.length) iceServers = list; },
     get on() { return on; },
     get muted() { return muted || (on && !stream); },
     get canTalk() { return Boolean(stream); },

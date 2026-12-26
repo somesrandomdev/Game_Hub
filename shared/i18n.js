@@ -86,7 +86,7 @@ const en = {
   'lobby.linkNote': 'This link gets in without the code.',
   'lobby.youPick': 'you pick',
   'lobby.hostPicks': 'host picks',
-  'lobby.needPlayers': 'Need 2+ players',
+  'lobby.needPlayers': p => `Need ${p.n || 2}+ players`,
   'lobby.hint': 'Add a bot or wait for a friend: everyone listed plays.',
   'lobby.waiting': 'Waiting for {name} to start…',
   'lobby.remove': 'Remove {name}',
@@ -211,6 +211,7 @@ const en = {
   'err.askCooldown': 'The host turned you down: wait a moment before asking again',
   'err.kicked': 'The host removed you from this room',
   'err.voiceFirst': 'Join the voice chat first',
+  'err.voiceFull': 'Voice chat is full ({max} players max)',
   'err.rateLimited': 'Too many requests: slow down a little',
   'err.tooManyConnections': 'Too many open connections',
   'err.badHost': 'This address is not allowed: open the game at one of the addresses the server shows',
@@ -334,7 +335,7 @@ const fr = {
   'lobby.linkNote': 'Ce lien ouvre la porte sans le code.',
   'lobby.youPick': 'tu choisis',
   'lobby.hostPicks': 'l\'hôte choisit',
-  'lobby.needPlayers': 'Il faut 2 joueurs ou plus',
+  'lobby.needPlayers': p => `Il faut ${p.n || 2} joueurs ou plus`,
   'lobby.hint': 'Ajoute un bot ou attends un ami : tous les joueurs de la liste jouent.',
   'lobby.waiting': 'En attente de {name}…',
   'lobby.remove': 'Retirer {name}',
@@ -479,6 +480,7 @@ const fr = {
   'err.askCooldown': 'L\'hôte a refusé : attendre un peu avant de redemander',
   'err.kicked': 'L\'hôte t\'a retiré de cette salle',
   'err.voiceFirst': 'Rejoins d\'abord le chat vocal',
+  'err.voiceFull': 'Le chat vocal est plein ({max} joueurs max)',
   'err.rateLimited': 'Trop de demandes : ralentis un peu',
   'err.tooManyConnections': 'Trop de connexions ouvertes',
   'err.badHost': 'Cette adresse n\'est pas acceptée : ouvre le jeu à une des adresses données par le serveur',
@@ -512,7 +514,7 @@ export function addStrings({ en: addEn = {}, fr: addFr = {} } = {}) {
 // The language choice is shared by every game on this server.
 function detect() {
   try {
-    const saved = localStorage.getItem('uno.lang');   // the key keeps its old name
+    const saved = localStorage.getItem('gn.lang') || localStorage.getItem('uno.lang');
     if (LANGS.includes(saved)) return saved;
   } catch { /* storage blocked */ }
   const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
@@ -538,7 +540,7 @@ export function t(key, params = {}) {
 export function setLang(next) {
   if (!LANGS.includes(next) || next === lang) return;
   lang = next;
-  try { localStorage.setItem('uno.lang', lang); } catch { /* ignore */ }
+  try { localStorage.setItem('gn.lang', lang); } catch { /* ignore */ }
   applyStatic();
   for (const fn of listeners) fn(lang);
 }

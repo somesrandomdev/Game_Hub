@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { server, rooms, sweep, limiter, TIMINGS, PIN_MAX_FAILS, TURNED_AWAY_MAX } = require('../server');
+const { server, rooms, sweep, limiter, TIMINGS, PIN_MAX_FAILS, TURNED_AWAY_MAX, MAX_VOICE } = require('../server');
 
 let base;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -115,7 +115,7 @@ test('static files are served, cached, and traversal is blocked', async () => {
   assert.equal(zipped.encoding, 'gzip');
   assert.ok(zipped.bytes < plain.bytes / 2, `${zipped.bytes} vs ${plain.bytes}`);
   // every shared module a game page imports is actually served
-  for (const gameDir of ['uno', 'monopoly', 'ludo', 'hub']) {
+  for (const gameDir of ['uno', 'monopoly', 'ludo', 'checkers', 'morpion3', 'undercover', 'hub']) {
     const dir = path.join(__dirname, '..', gameDir, gameDir === 'hub' ? '' : 'public/js');
     for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
       const src = fs.readFileSync(path.join(dir, file), 'utf8');
@@ -196,7 +196,9 @@ test('a stream opens with a one-use ticket, never with the token', async () => {
   const host = (await post('create', { name: 'T', device: dev() })).data;
   // the token in a URL is worth nothing: only a ticket gets a stream, and it works once
   assert.equal((await fetch(`${base}/api/stream?code=${host.code}&token=${host.token}`)).status, 404);
-  assert.equal((await fetch(`${base}/api/poll?code=${host.code}&token=${host.token}`)).status, 404);
+  // long polling is POST-only so neither ticket nor cid ever appears in a URL / proxy log
+  assert.equal((await fetch(`${base}/api/poll?code=${host.code}&token=${host.token}`)).status, 405);
+  assert.equal((await post('poll', { code: host.code, token: host.token })).status, 404);
   assert.equal((await post('ticket', { code: host.code, token: 'not-a-token' })).status, 404);
 
   const { ticket } = (await post('ticket', host)).data;
@@ -241,7 +243,7 @@ test('eight streams per player at most, so one seat can\'t multiply its mail', a
 
 test('games, rooms per game, and invite links that find the right game', async () => {
   const { games } = await get('/api/games');
-  assert.deepEqual(games.map(g => g.id), ['uno', 'monopoly', 'ludo']);
+  assert.deepEqual(games.map(g => g.id), ['uno', 'monopoly', 'ludo', 'checkers', 'morpion3', 'undercover']);
 
   const m = (await post('create', { name: 'Rich', game: 'monopoly' })).data;
   assert.equal(m.game, 'monopoly');
@@ -279,6 +281,8 @@ test('games, rooms per game, and invite links that find the right game', async (
 });
 
 test('monopoly: bots play their turns, you play yours', { timeout: 180000 }, async () => {
+  TIMINGS.botScale = 0.04;
+  try {
   const host = (await post('create', { name: 'Mo', game: 'monopoly' })).data;
   const hc = listen(host);
   await hc.waitFor(s => s.members.length === 1);
@@ -327,17 +331,28 @@ test('monopoly: bots play their turns, you play yours', { timeout: 180000 }, asy
   const bad = await act('build', { square: 39 });
   assert.equal(bad.status, 400);
   hc.close();
+  } finally { TIMINGS.botScale = 1; }
 });
 
-test('info reports the port', async () => {
+test('info reports the port, iceServers, and PWA assets are served', async () => {
   const res = await fetch(`${base}/api/info`);
   const data = await res.json();
   assert.equal(data.port, server.address().port);
   assert.ok(Array.isArray(data.addresses));
+  assert.ok(Array.isArray(data.iceServers) && data.iceServers.length >= 1);
   assert.equal((await (await fetch(`${base}/healthz`)).text()), 'ok');
+  const manifest = await fetch(`${base}/shared/manifest.webmanifest`);
+  assert.equal(manifest.status, 200);
+  assert.match(manifest.headers.get('content-type'), /manifest\+json/);
+  assert.equal((await manifest.json()).name, 'Game Night');
+  const iconRes = await fetch(`${base}/shared/icon.svg`);
+  assert.equal(iconRes.status, 200);
+  assert.match(iconRes.headers.get('content-type'), /svg/);
 });
 
 test('full flow: create, join, bot, play to the end', { timeout: 120000 }, async () => {
+  TIMINGS.botScale = 0.05;
+  try {
   const host = (await post('create', { name: 'Khalil' })).data;
   assert.match(host.code, /^[A-Z]{4}$/);
   const friend = (await post('join', { code: host.code.toLowerCase(), name: 'Khalil' })).data;
@@ -422,6 +437,7 @@ test('full flow: create, join, bot, play to the end', { timeout: 120000 }, async
   assert.equal(rooms.has(host.code), false);
   hc.close();
   fc.close();
+  } finally { TIMINGS.botScale = 1; }
 });
 
 test('autopilot covers a disconnected player', { timeout: 30000 }, async () => {
@@ -497,7 +513,7 @@ test('a blank card played through the server keeps the effect and the player pic
 test('long polling: held polls get updates as they happen, and a stop marks you away', { timeout: 30000 }, async () => {
   const host = (await post('create', { name: 'Poller' })).data;
   const { ticket } = (await post('ticket', host)).data;
-  const poll = async cid => (await fetch(`${base}/api/poll?${cid ? `cid=${cid}` : `ticket=${ticket}`}`)).json();
+  const poll = async cid => (await post('poll', cid ? { cid } : { ticket })).data;
 
   const first = await poll();
   assert.ok(first.cid);
@@ -520,9 +536,9 @@ test('long polling: held polls get updates as they happen, and a stop marks you 
 
 test('a polling browser that stops polling is gone, not "connected" for ever', async () => {
   const { host, guest, hc } = await pair();
-  const { ticket } = await (await post('ticket', guest)).data;
-  const res = await fetch(`${base}/api/poll?ticket=${ticket}`);
-  const { cid } = await res.json();
+  const { ticket } = (await post('ticket', guest)).data;
+  const res = await post('poll', { ticket });
+  const { cid } = res.data;
   const state = await hc.waitFor(s => s.members.length === 2 && s.members.every(m => m.connected));
   assert.equal(state.members.find(m => m.id === guest.id).connected, true);
   // twelve seconds without a poll (a closed tab, a lost signal): swept like a hang-up
@@ -530,7 +546,7 @@ test('a polling browser that stops polling is gone, not "connected" for ever', a
   const gone = await hc.waitFor(s => !s.members.find(m => m.id === guest.id).connected);
   assert.equal(gone.members.find(m => m.id === guest.id).connected, false);
   // and the old connection is worth nothing anymore
-  const stale = await fetch(`${base}/api/poll?cid=${cid}`);
+  const stale = await post('poll', { cid });
   assert.equal(stale.status, 404);
   await post('action', { ...guest, action: 'leave' });
   await post('action', { ...host, action: 'leave' });
@@ -1035,4 +1051,78 @@ test('a room nobody ever opens is cleaned up quickly, a visited one stays for re
   assert.equal(rooms.has(kept.code), true);
   sweep(Date.now() + 31 * 60e3);
   assert.equal(rooms.has(kept.code), false);
+});
+
+test('voice chat caps mesh size to protect mobile browsers, and pause only shifts scheduled clocks', async () => {
+  const host = (await post('create', { name: 'V0', game: 'ludo', device: dev() })).data;
+  const players = [host];
+  for (let i = 1; i <= MAX_VOICE; i++) {
+    players.push((await post('join', { code: host.code, name: `V${i}`, device: dev() })).data);
+  }
+  for (let i = 0; i < MAX_VOICE; i++) {
+    assert.equal((await post('action', { ...players[i], action: 'voice', on: true })).status, 200);
+  }
+  const extra = await post('action', { ...players[MAX_VOICE], action: 'voice', on: true });
+  assert.equal(extra.status, 409);
+  assert.equal(extra.data.code, 'voiceFull');
+  assert.equal(extra.data.params.max, MAX_VOICE);
+
+  // pause/resume: shifts tracked timePlans, never touches non-clock plan values
+  const room = rooms.get(host.code);
+  const t0 = Date.now() + 5000;
+  room.plans.set('clock', t0);
+  room.timePlans.add('clock');
+  room.plans.set('mood', 1.15);
+  room.paused = { by: host.id, at: Date.now() - 4000 };
+  room.resume();
+  assert.ok(room.plans.get('clock') >= t0 + 3900);
+  assert.equal(room.plans.get('mood'), 1.15);
+
+  for (const p of players) await post('action', { ...p, action: 'leave' });
+});
+
+test('new games (checkers, morpion3, undercover) run end-to-end on the hub server', async () => {
+  TIMINGS.botScale = 0.04;
+  try {
+    // 1. Checkers: 2 players, start, make a legal move
+    const ck = (await post('create', { name: 'W', game: 'checkers', device: dev() })).data;
+    const ckc = listen(ck);
+    await ckc.waitFor(() => true);
+    await post('action', { ...ck, action: 'addBot' });
+    assert.equal((await post('action', { ...ck, action: 'start' })).status, 200);
+    const ckS = await ckc.waitFor(s => s.game?.phase === 'play');
+    assert.equal(ckS.game.size, 10);
+    assert.equal(ckS.game.counts.w, 20);
+    assert.equal(ckS.game.counts.b, 20);
+    const mv = ckS.game.legal[0];
+    assert.equal((await post('action', { ...ck, action: 'move', fromR: mv.from[0], fromC: mv.from[1], toR: mv.to[0], toC: mv.to[1] })).status, 200);
+    ckc.close();
+    await post('action', { ...ck, action: 'leave' });
+
+    // 2. 3 Pions: 2 players, start, place a pawn
+    const m3 = (await post('create', { name: 'P1', game: 'morpion3', device: dev() })).data;
+    const m3c = listen(m3);
+    await m3c.waitFor(() => true);
+    await post('action', { ...m3, action: 'addBot' });
+    assert.equal((await post('action', { ...m3, action: 'start' })).status, 200);
+    const m3S = await m3c.waitFor(s => s.game?.phase === 'play');
+    assert.equal(m3S.game.stage, 'place');
+    assert.equal((await post('action', { ...m3, action: 'place', to: 4 })).status, 200);
+    m3c.close();
+    await post('action', { ...m3, action: 'leave' });
+
+    // 3. Undercover: requires 3 players, bots give clues & vote
+    const uc = (await post('create', { name: 'Spy', game: 'undercover', device: dev() })).data;
+    const ucc = listen(uc);
+    await ucc.waitFor(() => true);
+    await post('action', { ...uc, action: 'addBot' });
+    assert.equal((await post('action', { ...uc, action: 'start' })).status, 400); // needs 3
+    await post('action', { ...uc, action: 'addBot' });
+    assert.equal((await post('action', { ...uc, action: 'start' })).status, 200);
+    const ucS = await ucc.waitFor(s => s.game?.phase === 'play');
+    assert.equal(ucS.game.players.length, 3);
+    assert.ok(ucS.game.myWord || ucS.game.isMrWhite);
+    ucc.close();
+    await post('action', { ...uc, action: 'leave' });
+  } finally { TIMINGS.botScale = 1; }
 });

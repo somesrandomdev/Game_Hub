@@ -275,9 +275,11 @@ export function createShell(cfg) {
 
   // ---------- voice chat ----------
   const voice = createVoice({
-    send: (action, extra) => (app.session
-      ? api('action', { code: app.session.code, token: app.session.token, action, ...extra }).catch(() => {})
-      : Promise.resolve()),
+    send: (action, extra) => {
+      if (!app.session) return Promise.resolve(false);
+      if (action === 'voice') return act('voice', extra);
+      return api('action', { code: app.session.code, token: app.session.token, action, ...extra }).catch(() => {});
+    },
     onChange: renderVoice,
     onSpeaking: (id, on) => { for (const el of speakerEls(id)) el.toggleAttribute('data-speaking', on); },
     notify: key => toast(t(key), 'info', 4500),
@@ -384,12 +386,18 @@ export function createShell(cfg) {
   }
 
   // Each poll is held open until there is something to say, so updates arrive right away.
+  // Sent as POST JSON so neither the one-use ticket nor the session's cid appears in proxy URL logs.
   async function pollLoop(gen, ticket) {
     let cid = '';
     let misses = 0;
     while (app.pollGen === gen && app.session) {
       try {
-        const res = await fetch(`/api/poll?${cid ? `cid=${cid}` : `ticket=${encodeURIComponent(ticket)}`}`, { cache: 'no-store' });
+        const res = await fetch('/api/poll', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cid ? { cid } : { ticket }),
+          cache: 'no-store',
+        });
         if (app.pollGen !== gen) return;
         if (res.status === 404) { recheck(); return; }
         if (!res.ok) throw new Error(res.status);
@@ -737,6 +745,7 @@ export function createShell(cfg) {
   // ---------- addresses ----------
   async function loadInfo() {
     try { app.info = await (await fetch('/api/info')).json(); } catch { app.info = null; }
+    if (app.info?.iceServers) voice.setIceServers(app.info.iceServers);
     renderAddresses();
     renderInvite();
     // the online link takes a few seconds to open (and changes if it reconnects)
@@ -788,7 +797,7 @@ export function createShell(cfg) {
     start.classList.toggle('hidden', !isHost());
     start.classList.toggle('primary', !few);
     start.disabled = few;
-    start.textContent = few ? t('lobby.needPlayers') : t('lobby.start', { n: s.members.length });
+    start.textContent = few ? t('lobby.needPlayers', { n: s.minPlayers }) : t('lobby.start', { n: s.members.length });
     $('#lobby-wait').textContent = isHost() ? t('lobby.hint') : t('lobby.waiting', { name: hostName() });
     renderInvite();
   }
