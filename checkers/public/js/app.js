@@ -14,7 +14,7 @@ const SETTINGS_UI = [
   { key: 'turnTimer', hint: true, type: 'select', options: [[0, () => t('opt.off')], ...[30, 60, 120].map(n => [n, () => t('opt.seconds', { n })])] },
 ];
 
-const CROWN = '<svg class="crown" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18v2.5H3V18zm0-2.5L5.2 6.8 9.6 11 12 4.5 14.4 11l4.4-4.2L21 15.5H3z" fill="#ffd54f" stroke="#1d1a16" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+const CROWN = '<svg class="crown" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 17.6h17.6v2.6H3.2v-2.6zm0-2.1L5.1 7l4.4 4.1L12 4.2l2.5 6.9L18.9 7l1.9 8.5H3.2z" fill="#ffca28" stroke="#2c1d00" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.6 8.3l3.9 3.6L12 5.9v9.1H4.1l1.5-6.7z" fill="#ffe98a" opacity=".68"/><path d="M3.8 18.2h16.4v1H3.8z" fill="#fff2b2" opacity=".75"/><circle cx="12" cy="14.1" r="1.35" fill="#fff7cc" stroke="#8a5a00" stroke-width=".6"/></svg>';
 const INTRO_KEY = 'gn.checkers.intro';
 
 const G = {
@@ -71,14 +71,22 @@ function renderHints(g, targets) {
   const [x1, y1] = visualXY(G.sel[0], G.sel[1], g.size, g.mySide === 'b');
   const lines = targets.map(m => {
     const [x2, y2] = visualXY(m.to[0], m.to[1], g.size, g.mySide === 'b');
-    const col = m.jumped ? '#ff6b6b' : '#ffe082';
+    const col = m.jumped ? '#ff5247' : '#ffd54f';
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy) || 1;
-    const ex = x2 - (dx / len) * 0.24;
-    const ey = y2 - (dy / len) * 0.24;
-    return `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="#1d1a16" stroke-width="0.22" stroke-linecap="round" stroke-dasharray="0.24 0.18" opacity="0.45"/>`
-      + `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="0.14" stroke-linecap="round" stroke-dasharray="0.24 0.18"/>`;
+    const ux = dx / len;
+    const uy = dy / len;
+    const ex = x2 - ux * 0.28;
+    const ey = y2 - uy * 0.28;
+    const ax = x2 - ux * 0.14;
+    const ay = y2 - uy * 0.14;
+    const px = -uy * 0.14;
+    const py = ux * 0.14;
+    const head = `${ax.toFixed(3)},${ay.toFixed(3)} ${(ex + px).toFixed(3)},${(ey + py).toFixed(3)} ${(ex - px).toFixed(3)},${(ey - py).toFixed(3)}`;
+    return `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="#1d1d1f" stroke-width="0.21" stroke-linecap="round" stroke-dasharray="0.26 0.2" opacity="0.42" class="hint-flow"/>`
+      + `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="0.13" stroke-linecap="round" stroke-dasharray="0.26 0.2" class="hint-flow"/>`
+      + `<polygon points="${head}" fill="${col}" stroke="#1d1d1f" stroke-width="0.06" stroke-linejoin="round" class="hint-arrow"/>`;
   });
   svg.innerHTML = lines.join('');
 }
@@ -91,13 +99,16 @@ function renderChips(g) {
   const pOpp = g.players.find(p => p.side === oppSide);
 
   const drawChip = (el, p) => {
-    if (!p) { el.innerHTML = ''; return; }
+    if (!p) { el.innerHTML = ''; el.dataset.cap = ''; return; }
     const m = sh.member(p.id);
     const active = g.phase === 'play' && g.current === p.id;
     const other = g.players.find(x => x.id !== p.id);
     const captured = other ? Math.max(0, startCount - other.pieces) : 0;
+    const prevCap = el.dataset.cap === undefined ? captured : Number(el.dataset.cap || 0);
+    const popped = captured > prevCap;
+    el.dataset.cap = String(captured);
     el.classList.toggle('active', active);
-    el.innerHTML = `${avatarHtml(m, 'sm')}<span class="yn-dot ${p.side}"></span><span class="yn-name">${esc(sh.nameOf(p.id))}</span>${captured ? `<span class="yn-cap">+${captured}</span>` : ''}${sh.voiceTag(m)}`;
+    el.innerHTML = `${avatarHtml(m, 'sm')}<span class="yn-dot ${p.side}"></span><span class="yn-name">${esc(sh.nameOf(p.id))}</span>${captured ? `<span class="yn-cap${popped ? ' pop' : ''}">+${captured}</span>` : ''}${sh.voiceTag(m)}`;
   };
   drawChip($('#chip-opp'), pOpp);
   drawChip($('#chip-me'), pMe);
@@ -106,6 +117,7 @@ function renderChips(g) {
 function renderBoard(g) {
   const flipped = g.mySide === 'b';
   ensureBoard(g.size, flipped);
+  $('#board').classList.toggle('must-capture', Boolean(g.myTurn && g.phase === 'play' && g.mustCapture));
 
   if (!g.myTurn || g.phase !== 'play') {
     G.sel = null;
@@ -169,13 +181,16 @@ function animatePieceMove(from, to, isCapture) {
   const tr = toEl.getBoundingClientRect();
   const dx = fr.left - tr.left;
   const dy = fr.top - tr.top;
-  const lift = isCapture ? -34 : -18;
+  const lift = isCapture ? -42 : -22;
+  const tilt = dx < 0 ? 7 : dx > 0 ? -7 : 0;
   piece.animate([
-    { transform: `translate(${dx}px, ${dy}px) scale(1, 1)` },
-    { transform: `translate(${dx * 0.5}px, ${dy * 0.5 + lift}px) scale(1.16, 1.12)`, offset: 0.48 },
-    { transform: 'translate(0, 2px) scale(1.16, 0.84)', offset: 0.84 },
-    { transform: 'translate(0, 0) scale(1, 1)' },
-  ], { duration: isCapture ? 300 : 220, easing: 'cubic-bezier(.22, .85, .32, 1)' });
+    { transform: `translate(${dx}px, ${dy}px) scale(1, 1) rotate(0deg)` },
+    { transform: `translate(${dx * 0.58}px, ${dy * 0.58 + lift}px) scale(1.18, 1.14) rotate(${tilt}deg)`, offset: 0.44 },
+    { transform: `translate(${dx * 0.18}px, ${dy * 0.18 + lift * 0.25}px) scale(1.06, 1.06) rotate(${tilt * 0.25}deg)`, offset: 0.72 },
+    { transform: 'translate(0, 3px) scale(1.18, 0.82) rotate(0deg)', offset: 0.86 },
+    { transform: 'translate(0, -2px) scale(0.96, 1.05) rotate(0deg)', offset: 0.94 },
+    { transform: 'translate(0, 0) scale(1, 1) rotate(0deg)' },
+  ], { duration: isCapture ? 340 : 250, easing: 'cubic-bezier(.22, .85, .32, 1)' });
 
   setTimeout(() => {
     if (document.hidden || motion.reduced) return;
@@ -184,9 +199,17 @@ function animatePieceMove(from, to, isCapture) {
       rect.left + rect.width / 2,
       rect.top + rect.height / 2,
       isCapture ? '#ff9a93' : '#fff3c4',
-      { from: 6, to: rect.width * (isCapture ? 1.15 : 0.78), width: isCapture ? 4 : 3 }
+      { from: 6, to: rect.width * (isCapture ? 1.25 : 0.82), width: isCapture ? 4.5 : 3 }
     );
-  }, isCapture ? 230 : 165);
+  }, isCapture ? 255 : 185);
+}
+
+function triggerDustRing(el) {
+  if (!el || motion.reduced || document.hidden) return;
+  el.classList.remove('cap-dust');
+  void el.offsetWidth;
+  el.classList.add('cap-dust');
+  setTimeout(() => el.classList.remove('cap-dust'), 520);
 }
 
 function renderSide(g) {
@@ -276,16 +299,27 @@ function processEvents(g, quiet) {
       animatePieceMove(ev.from, ev.to, true);
       const target = sqEl(ev.jumped[0], ev.jumped[1]);
       if (target) {
+        triggerDustRing(target);
         const r = target.getBoundingClientRect();
-        vfx.burst(r.left + r.width / 2, r.top + r.height / 2, ['#e5322d', '#f5b800', '#ffffff'], { n: 22, speed: 5.5 });
+        vfx.burst(r.left + r.width / 2, r.top + r.height / 2, ['#e5322d', '#f5b800', '#ffffff'], { n: 24, speed: 5.8 });
         bubble(target, t('bubble.capture'), 'bad');
       }
     } else if (ev.type === 'king') {
       sfx.home();
       const el = sqEl(ev.at[0], ev.at[1]);
       if (el) {
+        const p = el.querySelector('.piece.king');
+        if (p && !motion.reduced) {
+          p.classList.remove('just-crowned');
+          void p.offsetWidth;
+          p.classList.add('just-crowned');
+          setTimeout(() => p.classList.remove('just-crowned'), 780);
+        }
         const r = el.getBoundingClientRect();
-        vfx.shockwave(r.left + r.width / 2, r.top + r.height / 2, '#f5b800', { from: 8, to: r.width * 1.5, width: 5 });
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        vfx.shockwave(cx, cy, '#ffcc00', { from: 8, to: r.width * 1.65, width: 5.5 });
+        vfx.burst(cx, cy, ['#fff099', '#ffca28', '#ff9500', '#ffffff'], { n: 22, speed: 5.2 });
         bubble(el, t('bubble.king'), 'good');
       }
     } else if (ev.type === 'roundOver') {

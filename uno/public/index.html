@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b1615">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/shared/manifest.webmanifest">
@@ -36,7 +36,10 @@
             </svg>
           </div>
           <button id="draw-pile" class="pile draw" type="button" data-i18n-aria="pile.draw"></button>
-          <div id="discard-pile" class="pile discard" data-i18n-aria="pile.discard"></div>
+          <div class="discard-wrap">
+            <span class="discard-aura" aria-hidden="true"></span>
+            <div id="discard-pile" class="pile discard" data-i18n-aria="pile.discard"></div>
+          </div>
         </div>
         <div id="waiting" class="waiting hidden"></div>
       </div>

@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b1615">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/shared/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/shared/icon.svg">
   <title>Undercover Night</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23fffcf5' stroke='%231d1a16' stroke-width='4'/%3E%3Cpath d='M12 36c6-11 34-11 40 0M20 26l4-10h16l4 10' fill='none' stroke='%231d1a16' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='42' r='5' fill='%23f2b632' stroke='%231d1a16' stroke-width='2.5'/%3E%3Ccircle cx='40' cy='42' r='5' fill='%23f2b632' stroke='%231d1a16' stroke-width='2.5'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23ffffff' stroke='%231d1d1f' stroke-width='4'/%3E%3Cpath d='M12 36c6-11 34-11 40 0M20 26l4-10h16l4 10' fill='none' stroke='%231d1d1f' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='42' r='5' fill='%230071e3' stroke='%231d1d1f' stroke-width='2.5'/%3E%3Ccircle cx='40' cy='42' r='5' fill='%230071e3' stroke='%231d1d1f' stroke-width='2.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/shared/base.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -17,14 +17,14 @@
   <template id="game-screen">
     <div data-slot="home" class="uc-logo">
       <div class="logo-mask" aria-hidden="true">
-        <svg viewBox="0 0 72 48" fill="none" stroke="#1d1a16" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M18 24l6-17h24l6 17" fill="#f2b632"/>
-          <path d="M6 26c14-7 46-7 60 0" stroke="#1d1a16" stroke-width="6"/>
-          <path d="M6 26c14-7 46-7 60 0" stroke="#fffcf5" stroke-width="2.5"/>
-          <circle cx="25" cy="36" r="7" fill="#fffcf5"/>
-          <circle cx="47" cy="36" r="7" fill="#fffcf5"/>
-          <circle cx="25" cy="36" r="2.6" fill="#1d1a16" stroke="none"/>
-          <circle cx="47" cy="36" r="2.6" fill="#1d1a16" stroke="none"/>
+        <svg viewBox="0 0 72 48" fill="none" stroke="#1d1d1f" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 24l6-17h24l6 17" fill="#0071e3"/>
+          <path d="M6 26c14-7 46-7 60 0" stroke="#1d1d1f" stroke-width="6"/>
+          <path d="M6 26c14-7 46-7 60 0" stroke="#ffffff" stroke-width="2.5"/>
+          <circle cx="25" cy="36" r="7" fill="#ffffff"/>
+          <circle cx="47" cy="36" r="7" fill="#ffffff"/>
+          <circle cx="25" cy="36" r="2.6" fill="#1d1d1f" stroke="none"/>
+          <circle cx="47" cy="36" r="2.6" fill="#1d1d1f" stroke="none"/>
           <path d="M32 36h8"/>
         </svg>
       </div>
@@ -32,15 +32,30 @@
     </div>
 
     <div class="uc">
-      <!-- Area 1: Playful Ludo-style dock — your chunky Word Tile on the left, one clear prompt on the right -->
+      <!-- Area 1: Clean Apple action dock — dark Word Tile showcase on the left, one clear prompt on the right -->
       <div class="dock" id="control">
         <button id="secret-card" class="word-tile" type="button" data-i18n-aria="secret.aria">
-          <span class="wt-top">
-            <span class="wt-label" id="sc-label"></span>
-            <span class="wt-eye" id="sc-eye" aria-hidden="true"></span>
+          <span class="wt-inner">
+            <span class="wt-face wt-front">
+              <span class="wt-top">
+                <span class="wt-label" id="sc-label"></span>
+                <span class="wt-eye" id="sc-eye" aria-hidden="true"></span>
+              </span>
+              <strong class="wt-word" id="sc-word"></strong>
+              <span class="wt-sub" id="sc-sub"></span>
+            </span>
+            <span class="wt-face wt-back" aria-hidden="true">
+              <span class="wt-top">
+                <span class="wt-label" id="sc-back-label"></span>
+                <span class="wt-eye" id="sc-back-eye"></span>
+              </span>
+              <span class="wt-shield">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 4.8 5.8v5.8c0 4.6 3.1 8.5 7.2 9.6 4.1-1.1 7.2-5 7.2-9.6V5.8L12 2.8z"/><path d="M9.5 11.8a2.5 2.5 0 0 1 5 0v2.2h-5z"/><circle cx="12" cy="10.2" r="1.1"/></svg>
+              </span>
+              <strong class="wt-word" id="sc-back-word"></strong>
+              <span class="wt-sub" id="sc-back-sub"></span>
+            </span>
           </span>
-          <strong class="wt-word" id="sc-word"></strong>
-          <span class="wt-sub" id="sc-sub"></span>
         </button>
 
         <div class="dock-body">
@@ -72,7 +87,7 @@
         </div>
       </div>
 
-      <!-- Area 2: Airy round-table player grid with big avatars and cream comic speech bubbles -->
+      <!-- Area 2: Airy round-table player grid with avatars and clean iMessage-style speech bubbles -->
       <div id="suspects" class="suspects"></div>
 
       <!-- Optional slim standings strip, shown ONLY during multi-round games -->

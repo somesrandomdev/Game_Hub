@@ -22,8 +22,8 @@ const COORDS = [
   [54, 246], [150, 246], [246, 246],
 ];
 
-// Exact Ludo glossy pawn geometry (24x32 viewBox)
-const PAWN_INNER = '<path d="M12 2.2A5.2 5.2 0 0 1 15.07 11.6H16A1.4 1.4 0 0 1 17.4 13 1.4 1.4 0 0 1 16 14.4H15.1C14.9 17.4 16.2 20.6 17.7 23.4 18.4 24.7 18.5 25.7 18.6 26.6H19.2Q20.8 26.6 20.8 28.2V28.8Q20.8 30.4 19.2 30.4H4.8Q3.2 30.4 3.2 28.8V28.2Q3.2 26.6 4.8 26.6H5.4C5.5 25.7 5.6 24.7 6.3 23.4 7.8 20.6 9.1 17.4 8.9 14.4H8A1.4 1.4 0 0 1 6.6 13 1.4 1.4 0 0 1 8 11.6H8.93A5.2 5.2 0 0 1 12 2.2Z"/><ellipse class="shine" cx="10" cy="5.6" rx="2" ry="1.3" transform="rotate(-32 10 5.6)"/>';
+// Sculpted glossy 3D Ludo pawn geometry (24x32 viewBox)
+const PAWN_INNER = '<path class="body" d="M12 2.2A5.2 5.2 0 0 1 15.07 11.6H16A1.4 1.4 0 0 1 17.4 13 1.4 1.4 0 0 1 16 14.4H15.1C14.9 17.4 16.2 20.6 17.7 23.4 18.4 24.7 18.5 25.7 18.6 26.6H19.2Q20.8 26.6 20.8 28.2V28.8Q20.8 30.4 19.2 30.4H4.8Q3.2 30.4 3.2 28.8V28.2Q3.2 26.6 4.8 26.6H5.4C5.5 25.7 5.6 24.7 6.3 23.4 7.8 20.6 9.1 17.4 8.9 14.4H8A1.4 1.4 0 0 1 6.6 13 1.4 1.4 0 0 1 8 11.6H8.93A5.2 5.2 0 0 1 12 2.2Z"/><path class="shade" d="M14.8 14.8c-.1 3.1 1.1 6.2 2.5 8.8.7 1.2.8 2.2.9 3h1q1.1 0 1.1 1.1v.6q0 1.1-1.1 1.1H12c3.5 0 4.5-1.1 4.2-2.6-1-3.1-2.6-7.6-2.5-12z"/><path class="rim" d="M7.6 12.6h8.8a.6.6 0 0 1 .6.6.6.6 0 0 1-.6.6H7.6a.6.6 0 0 1-.6-.6.6.6 0 0 1 .6-.6z"/><ellipse class="shine" cx="9.8" cy="5.5" rx="2.2" ry="1.35" transform="rotate(-30 9.8 5.5)"/><circle class="shine-dot" cx="8.6" cy="7.9" r=".75"/><path class="rim" d="M9.4 16.5c-.3 2.5-1 5-2 7.2-.2.5.4.9.8.4 1-2.1 1.7-4.7 2-7.3.1-.6-.7-.8-.8-.3z"/>';
 const pawnSvg = (cls, col) => `<svg class="pawn${cls ? ` ${cls}` : ''}"${col ? ` style="--pc:${col}"` : ''} viewBox="0 0 24 32" aria-hidden="true">${PAWN_INNER}</svg>`;
 
 const INTRO_KEY = 'gn.morpion3.intro';
@@ -100,12 +100,12 @@ function renderBoardArt(g, litTargets) {
     }
   }
 
-  // Glowing golden beam across the 3 winning pawns
+  // Glowing golden beam drawing smoothly across the 3 winning pawns
   if (g.winLine && g.winLine.length === 3) {
     const [x1, y1] = COORDS[g.winLine[0]];
     const [x2, y2] = COORDS[g.winLine[2]];
-    parts.push(`<line class="win-halo" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
-    parts.push(`<line class="win-beam" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+    parts.push(`<line class="win-halo" pathLength="1" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+    parts.push(`<line class="win-beam" pathLength="1" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
   }
 
   // Soft cream-tinted circular spots
@@ -182,7 +182,16 @@ function renderBoard(g) {
   }
 }
 
-function animateSlide(from, to) {
+function triggerLandRipple(el, color) {
+  if (!el || !fxOn()) return;
+  el.style.setProperty('--ripple-col', color || '#ffcc00');
+  el.classList.remove('land-ripple');
+  void el.offsetWidth;
+  el.classList.add('land-ripple');
+  setTimeout(() => el.classList.remove('land-ripple'), 520);
+}
+
+function animateSlide(from, to, color) {
   if (!fxOn()) return;
   const fromEl = $(`#nodes .node[data-i="${from}"]`);
   const toEl = $(`#nodes .node[data-i="${to}"]`);
@@ -192,23 +201,30 @@ function animateSlide(from, to) {
   const tr = toEl.getBoundingClientRect();
   const dx = fr.left - tr.left;
   const dy = fr.top - tr.top;
+  const lean = dx < 0 ? 6 : dx > 0 ? -6 : 0;
   body.animate([
-    { transform: `translate(${dx}px, ${dy}px)` },
-    { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 16}px) scale(1.06)`, offset: 0.5 },
-    { transform: 'translate(0, 0) scale(1)' },
-  ], { duration: 240, easing: 'cubic-bezier(.22, .85, .32, 1)' });
+    { transform: `translate(${dx}px, ${dy}px) scale(1, 1) rotate(0deg)` },
+    { transform: `translate(${dx * 0.48}px, ${dy * 0.48 - 18}px) scale(1.09, 1.09) rotate(${lean}deg)`, offset: 0.46 },
+    { transform: 'translate(0, 2px) scale(1.13, 0.87) rotate(0deg)', offset: 0.82 },
+    { transform: 'translate(0, -3px) scale(.97, 1.04) rotate(0deg)', offset: 0.93 },
+    { transform: 'translate(0, 0) scale(1, 1) rotate(0deg)' },
+  ], { duration: 290, easing: 'cubic-bezier(.22, .85, .32, 1)' });
+  setTimeout(() => triggerLandRipple(toEl, color), 210);
 }
 
-function animateDrop(to) {
+function animateDrop(to, color) {
   if (!fxOn()) return;
-  const body = $(`#nodes .node[data-i="${to}"] .p-body`);
+  const nodeEl = $(`#nodes .node[data-i="${to}"]`);
+  const body = nodeEl?.querySelector('.p-body');
   if (!body) return;
   body.animate([
-    { transform: 'translateY(-42px) scale(1.18)', opacity: 0 },
-    { transform: 'translateY(0) scale(1.1, .86)', offset: 0.68, opacity: 1 },
-    { transform: 'translateY(-6px) scale(.97, 1.04)', offset: 0.85, opacity: 1 },
+    { transform: 'translateY(-54px) scale(.92, 1.2)', opacity: 0 },
+    { transform: 'translateY(0) scale(1.16, .82)', offset: 0.62, opacity: 1 },
+    { transform: 'translateY(-10px) scale(.95, 1.06)', offset: 0.8, opacity: 1 },
+    { transform: 'translateY(2px) scale(1.04, .96)', offset: 0.92, opacity: 1 },
     { transform: 'none', opacity: 1 },
-  ], { duration: 300, easing: 'ease-out' });
+  ], { duration: 360, easing: 'cubic-bezier(.22, .85, .32, 1)' });
+  setTimeout(() => triggerLandRipple(nodeEl, color), 205);
 }
 
 function renderDockPawn(g, justMyTurn) {
@@ -244,6 +260,7 @@ function renderDockPawn(g, justMyTurn) {
 function renderSide(g, justMyTurn = false) {
   const dock = $('#control');
   dock.classList.toggle('my-turn', g.myTurn);
+  dock.dataset.stage = g.phase === 'play' ? g.stage : 'over';
   dock.style.setProperty('--mine', sh.colorOf(me()));
   renderDockPawn(g, justMyTurn);
 
@@ -283,7 +300,8 @@ function renderSide(g, justMyTurn = false) {
     const m = sh.member(p.id);
     const col = sh.colorOf(p.id);
     const isMe = p.id === me();
-    return `<li class="${isMe ? 'me' : ''}" data-id="${p.id}">
+    const active = g.phase === 'play' && g.current === p.id;
+    return `<li class="${isMe ? 'me' : ''}${active ? ' active' : ''}" data-id="${p.id}" style="--pc:${col}">
       <span class="rank">${idx + 1}</span>
       ${avatarHtml(m, 'sm')}
       <div class="st-main">
@@ -317,15 +335,16 @@ function processEvents(g, quiet) {
     if (quiet) continue;
     if (ev.type === 'place') {
       sfx.out();
-      animateDrop(ev.to);
+      const col = sh.colorOf(ev.player);
+      animateDrop(ev.to, col);
       const el = $(`#nodes .node[data-i="${ev.to}"]`);
       if (el && fxOn()) {
         const r = el.getBoundingClientRect();
-        vfx.shockwave(r.left + r.width / 2, r.top + r.height / 2, sh.colorOf(ev.player), { from: 8, to: r.width * 0.78, width: 4 });
+        vfx.shockwave(r.left + r.width / 2, r.top + r.height / 2, col, { from: 8, to: r.width * 0.82, width: 4 });
       }
     } else if (ev.type === 'move') {
       sfx.land();
-      animateSlide(ev.from, ev.to);
+      animateSlide(ev.from, ev.to, sh.colorOf(ev.player));
     } else if (ev.type === 'roundOver') {
       if (ev.reason === 'line' && g.winLine) {
         const mid = $(`#nodes .node[data-i="${g.winLine[1]}"]`);

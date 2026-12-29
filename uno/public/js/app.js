@@ -503,11 +503,12 @@ function togglePeek() {
   sfx.card();
   renderHand(game, game.current === me() && game.phase === 'play');
   if (motionStill()) return;
-  for (const el of $$('#hand .card')) {
+  [...$$('#hand .card')].forEach((el, i) => {
     el.classList.remove('turning');
-    void el.offsetWidth; // restart the animation
+    el.style.setProperty('--flip-delay', `${Math.min(i, 12) * 20}ms`);
+    void el.offsetWidth; // restart the 3D flip animation
     el.classList.add('turning');
-  }
+  });
 }
 const motionStill = () => document.documentElement.classList.contains('calm');
 
@@ -533,6 +534,7 @@ function layoutHand() {
     for (const [i, el] of [...hand.children].entries()) {
       el.style.setProperty('--rot', '0deg');
       el.style.setProperty('--arc', '0px');
+      el.style.removeProperty('--part');
       // a front row one card shorter sits centred under the back one: every card in it
       // moves half a card over (moving only the first would put it on top of the second)
       el.classList.toggle('lead', i >= per && n % 2 === 1);
@@ -587,8 +589,12 @@ function animateNewCards(els, source) {
     const dx = from.left - r.left;
     const dy = from.top - r.top + arc;
     el.animate(
-      [{ translate: `${dx}px ${dy}px`, scale: `${from.width / el.offsetWidth}`, opacity: 0.4 }, { translate: `0 ${arc}px`, scale: '1', opacity: 1 }],
-      { duration: 380, delay: i * (big ? 55 : 110), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' },
+      [
+        { translate: `${dx}px ${dy}px`, scale: `${from.width / el.offsetWidth}`, opacity: 0.35 },
+        { translate: `0 ${arc - 6}px`, scale: '1.04', opacity: 1, offset: 0.78 },
+        { translate: `0 ${arc}px`, scale: '1', opacity: 1 },
+      ],
+      { duration: 420, delay: i * (big ? 50 : 95), easing: 'cubic-bezier(.22,.85,.25,1)', fill: 'backwards' },
     );
     sfx.deal(i);
   });
@@ -816,7 +822,21 @@ function animateEvent(ev, g, handRects, ctx) {
         lift: dropped ? 0.05 : mine ? 0.18 : 0.24,
         flip: !mine,
         onLand: () => {
-          if (onPile) onPile.style.visibility = '';
+          if (onPile) {
+            onPile.style.visibility = '';
+            if (!motionStill()) {
+              onPile.classList.remove('landed');
+              void onPile.offsetWidth;
+              onPile.classList.add('landed');
+              pile.classList.remove('impact');
+              void pile.offsetWidth;
+              pile.classList.add('impact');
+              setTimeout(() => {
+                onPile.classList.remove('landed');
+                pile.classList.remove('impact');
+              }, 380);
+            }
+          }
           sfx.slam(heavy);
           if (ev.card.color === 'wild') sfx.wild();
         },
@@ -1171,9 +1191,20 @@ async function dropOnPile() {
 
 function wireDrag() {
   const hand = $('#hand');
+  const clearHover = () => {
+    for (const c of $$('#hand .card')) {
+      c.style.removeProperty('--part');
+      c.style.removeProperty('--rx');
+      c.style.removeProperty('--ry');
+      c.style.removeProperty('--mx');
+      c.style.removeProperty('--my');
+    }
+  };
+
   hand.addEventListener('pointerdown', e => {
     const card = e.target.closest('.card');
     if (!card || e.button !== 0 || drag.active || G.drop || G.peek) return;
+    clearHover();
     drag.el = card;
     drag.x0 = e.clientX;
     drag.y0 = e.clientY;
@@ -1199,20 +1230,50 @@ function wireDrag() {
   document.addEventListener('pointerup', finish);
   document.addEventListener('pointercancel', finish);
 
-  // 3D tilt following the mouse
+  // 3D tilt, mouse-tracking specular glare, and neighbor-parting hand fan (desktop mouse only)
+  let hoveredCard = null;
+  const applyPart = card => {
+    const cards = [...hand.children];
+    if (hand.classList.contains('rows') || cards.length < 2) return;
+    const idx = cards.indexOf(card);
+    if (idx < 0) return;
+    const gap = parseFloat(hand.style.getPropertyValue('--gap')) || 0;
+    const push1 = Math.min(20, Math.max(10, Math.abs(gap) * 0.42 + 8));
+    const push2 = push1 * 0.38;
+    cards.forEach((c, i) => {
+      const d = i - idx;
+      if (d === -1) c.style.setProperty('--part', `${(-push1).toFixed(1)}px`);
+      else if (d === 1) c.style.setProperty('--part', `${push1.toFixed(1)}px`);
+      else if (d === -2) c.style.setProperty('--part', `${(-push2).toFixed(1)}px`);
+      else if (d === 2) c.style.setProperty('--part', `${push2.toFixed(1)}px`);
+      else c.style.removeProperty('--part');
+    });
+  };
   hand.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse' || drag.active) return;
     const card = e.target.closest('.card');
     if (!card) return;
+    if (card !== hoveredCard) {
+      hoveredCard = card;
+      if (!motionStill()) applyPart(card);
+    }
     const r = card.getBoundingClientRect();
-    const px = (e.clientX - r.left) / r.width;
-    const py = (e.clientY - r.top) / r.height;
-    card.style.setProperty('--rx', `${((0.5 - py) * 18).toFixed(1)}deg`);
-    card.style.setProperty('--ry', `${((px - 0.5) * 18).toFixed(1)}deg`);
+    const px = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const py = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    card.style.setProperty('--rx', `${((0.5 - py) * 16).toFixed(1)}deg`);
+    card.style.setProperty('--ry', `${((px - 0.5) * 16).toFixed(1)}deg`);
+    card.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+    card.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
   });
   hand.addEventListener('pointerout', e => {
     const card = e.target.closest('.card');
-    if (card && !card.contains(e.relatedTarget)) for (const v of ['--rx', '--ry']) card.style.removeProperty(v);
+    if (card && !card.contains(e.relatedTarget)) {
+      for (const v of ['--rx', '--ry', '--mx', '--my']) card.style.removeProperty(v);
+    }
+  });
+  hand.addEventListener('pointerleave', () => {
+    hoveredCard = null;
+    clearHover();
   });
 }
 
@@ -1602,11 +1663,27 @@ function onKey(e) {
 
 function cycleSort() {
   if (!sh.state?.game?.hand?.length) return;
+  const hand = $('#hand');
+  const before = motionStill() ? null : new Map($$('.card', hand).map(el => [Number(el.dataset.id), el.getBoundingClientRect()]));
   G.sortMode = SORT_MODES[(SORT_MODES.indexOf(G.sortMode) + 1) % SORT_MODES.length];
   store.set('uno.sort', G.sortMode);
   sfx.pick();
   const g = sh.state.game;
   renderHand(g, g.current === me() && g.phase === 'play');
+  if (!before) return;
+  for (const el of $$('.card', hand)) {
+    const prev = before.get(Number(el.dataset.id));
+    if (!prev) continue;
+    const cur = el.getBoundingClientRect();
+    const dx = prev.left - cur.left;
+    const dy = prev.top - cur.top;
+    if (Math.hypot(dx, dy) < 2) continue;
+    const arc = parseFloat(el.style.getPropertyValue('--arc')) || 0;
+    el.animate(
+      [{ translate: `${dx}px ${dy + arc}px` }, { translate: `0 ${arc}px` }],
+      { duration: 280, easing: 'cubic-bezier(.22,.9,.28,1)' },
+    );
+  }
 }
 
 function onSettingsFilled(settings) {

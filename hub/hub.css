@@ -1,156 +1,178 @@
-/* Game Night Hub — Velvet Pine & Warm Brass Collectible Game Shelf.
-   Ergonomic doorway: 6 tactile game boxes up front, room join & invite cleanly below. */
+/* Game Night Hub — Apple Store Gallery Aesthetic (apple/DESIGN.md).
+   Pure parchment canvas (#f5f5f7), crisp white 18px utility cards, zero decorative gradients,
+   product-only soft drop-shadows, SF Pro Display tight headlines, and single Action Blue (#0071e3). */
 
 body { overflow: auto; }
 .home-top .lang-btn { margin-left: auto; }
 
 .hub {
-  max-width: 1100px; margin: 0 auto;
-  padding: 0 var(--s4) var(--s6);
-  display: grid; gap: var(--s4);
+  max-width: 1120px; margin: 0 auto;
+  padding: 0 var(--s4) 56px;
+  display: grid; gap: 28px;
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* ---------- the brand ---------- */
-.hub-head { text-align: center; padding-top: var(--s1); }
-.dice { --die: 40px; --tile: 11.6px; --pip-r: 3.2px; display: flex; justify-content: center; gap: 12px; height: 48px; }
+/* ---------- Apple gallery hero header ---------- */
+.hub-head { text-align: center; padding: 8px 0 4px; }
+.dice { --die: 38px; --tile: 11px; --pip-r: 3px; display: flex; justify-content: center; gap: 10px; height: 46px; }
 .die {
-  --pip: radial-gradient(circle, var(--dark) 0 var(--pip-r), transparent calc(var(--pip-r) + .5px));
+  --pip: radial-gradient(circle, #1d1d1f 0 var(--pip-r), transparent calc(var(--pip-r) + .5px));
   width: var(--die); height: var(--die); border-radius: 26%;
-  background-color: var(--cream); border: 2px solid var(--dark);
-  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, .14), inset 0 2px 0 rgba(255, 255, 255, .95), 0 8px 18px rgba(0, 0, 0, .44);
+  background-color: #ffffff; border: 1px solid rgba(0, 0, 0, .12);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .12);
   background-size: var(--tile) var(--tile); background-repeat: no-repeat;
 }
-.die.d1 { background-image: var(--pip), var(--pip), var(--pip); background-position: 0 0, var(--tile) var(--tile), calc(var(--tile) * 2) calc(var(--tile) * 2); rotate: -11deg; translate: 0 3px; }
+.die.d1 { background-image: var(--pip), var(--pip), var(--pip); background-position: 0 0, var(--tile) var(--tile), calc(var(--tile) * 2) calc(var(--tile) * 2); rotate: -10deg; translate: 0 3px; }
 .die.d2 {
   background-image: var(--pip), var(--pip), var(--pip), var(--pip), var(--pip);
   background-position: 0 0, calc(var(--tile) * 2) 0, var(--tile) var(--tile), 0 calc(var(--tile) * 2), calc(var(--tile) * 2) calc(var(--tile) * 2);
-  rotate: 10deg; background-color: var(--red);
-  --pip: radial-gradient(circle, #fff 0 var(--pip-r), transparent calc(var(--pip-r) + .5px));
+  rotate: 10deg; background-color: var(--primary); border-color: transparent;
+  --pip: radial-gradient(circle, #ffffff 0 var(--pip-r), transparent calc(var(--pip-r) + .5px));
 }
 .hub-logo {
-  margin: 10px 0 0;
-  font: 900 clamp(2.45rem, 9vw, 3.55rem)/1 var(--font-card);
-  letter-spacing: -.03em;
-  background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 3px 0 #5b3b09) drop-shadow(0 12px 26px rgba(242, 182, 50, .32));
+  margin: 12px 0 0;
+  font: 700 clamp(2.4rem, 7.5vw, 3.5rem)/1.05 var(--font-display);
+  letter-spacing: -.035em;
+  color: var(--ink);
 }
 .hub-logo span {
   display: block; margin-top: 4px;
-  font: 800 .98rem/1.4 var(--font-display);
-  letter-spacing: .48em; text-indent: .48em;
+  font: 600 13px/1.3 var(--font-display);
+  letter-spacing: .34em; text-indent: .34em;
   text-transform: uppercase;
-  color: var(--ink-2); -webkit-text-stroke: 0; text-shadow: none;
-  background: none; -webkit-background-clip: border-box; background-clip: border-box; -webkit-text-fill-color: var(--ink-2);
+  color: var(--ink-2);
 }
 @media (prefers-reduced-motion: no-preference) {
   .hub-head > * { animation: hubIn var(--t-enter) var(--ease-out) both; }
-  .hub-logo { animation-delay: 50ms; }
-  .hub-head .tagline { animation-delay: 100ms; }
+  .hub-logo { animation-delay: 40ms; }
+  .hub-head .tagline { animation-delay: 80ms; }
+  .game-card { animation: cardRise 380ms var(--ease-out) both; }
+  .game-card:nth-child(2) { animation-delay: 35ms; }
+  .game-card:nth-child(3) { animation-delay: 70ms; }
+  .game-card:nth-child(4) { animation-delay: 105ms; }
+  .game-card:nth-child(5) { animation-delay: 140ms; }
+  .game-card:nth-child(6) { animation-delay: 175ms; }
 }
 @keyframes hubIn { from { opacity: 0; translate: 0 8px; } }
+@keyframes cardRise { from { opacity: 0; transform: translateY(14px) scale(.985); } }
 
-/* ---------- collectible game boxes ---------- */
-.games { display: grid; gap: var(--s3); }
+/* ---------- Apple Store Utility Game Cards ---------- */
+.games { display: grid; gap: 16px; }
 .game-card {
   position: relative;
-  display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--s2);
-  padding: var(--s3) var(--s4) var(--s3) var(--s2);
+  display: grid; grid-template-columns: 94px minmax(0, 1fr); align-items: center; gap: var(--s3);
+  padding: 16px 18px 16px 12px;
   border-radius: var(--r-lg);
-  background: var(--panel-bg);
-  border: 1.5px solid var(--hairline);
-  box-shadow: var(--lift), var(--shadow);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .04);
   color: var(--ink); text-decoration: none; overflow: hidden;
-  transition: transform var(--t-state) var(--ease-over), box-shadow var(--t-state) ease, border-color var(--t-state) ease;
+  transition: transform var(--t-state) var(--ease-out), box-shadow var(--t-state) ease, border-color var(--t-state) ease;
 }
 .game-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(242, 182, 50, .62);
-  box-shadow: var(--lift), var(--shadow-lg), 0 0 32px rgba(242, 182, 50, .16);
+  transform: translateY(-3px);
+  border-color: rgba(0, 113, 227, .35);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .09);
 }
 .game-card:active { transform: scale(.985); }
-.game-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.game-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
-.game-card h3 { margin: 0; font: 900 1.5rem/1.12 var(--font-card); letter-spacing: -.02em; }
-.game-card p { margin: 4px 0 var(--s2); color: var(--ink-2); font-size: var(--text-sm); line-height: 1.44; }
+.game-card h3 { margin: 0; font: 600 22px/1.15 var(--font-display); letter-spacing: -.022em; color: var(--ink); }
+.game-card p { margin: 4px 0 var(--s2); color: var(--ink-2); font-size: var(--text-sm); line-height: 1.43; letter-spacing: -.01em; }
 .go {
   flex: none; display: grid; place-items: center;
-  width: 36px; height: 36px; border-radius: 50%;
-  background: rgba(255, 248, 232, .08); border: 1px solid var(--edge); color: var(--ink);
-  transition: translate var(--t-state) var(--ease-out), background var(--t-state) ease, color var(--t-state) ease, border-color var(--t-state) ease;
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--paper); color: var(--ink);
+  transition: translate var(--t-state) var(--ease-out), background var(--t-state) ease, color var(--t-state) ease;
 }
-.go .icon { width: 18px; height: 18px; }
-.game-card:hover .go { translate: 2px 0; background: var(--gold-grad); color: var(--dark); border-color: transparent; }
+.go .icon { width: 17px; height: 17px; }
+.game-card:hover .go { translate: 2px 0; background: var(--primary); color: #ffffff; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 10px;
-  border-radius: 99px; background: rgba(255, 248, 232, .08); border: 1px solid rgba(255, 248, 232, .08);
-  color: var(--ink-2); font-size: var(--text-xs); font-weight: 700; font-variant-numeric: tabular-nums;
+  border-radius: 99px; background: var(--paper);
+  color: var(--ink-2); font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums;
 }
 .chip .icon { width: 14px; height: 14px; }
-.chip.live { background: var(--ok-soft); color: var(--ok-ink); border-color: rgba(134, 239, 172, .25); }
+.chip.live { background: var(--ok-soft); color: var(--ok-ink); font-weight: 600; }
 
-/* ---------- handcrafted mini tabletop art ---------- */
-.art { --ink: #1d1a16; height: 86px; display: grid; place-items: center; }
+/* ---------- product-first mini board art (Apple signature soft drop-shadow) ---------- */
+.art { --ink: #1d1d1f; height: 84px; display: grid; place-items: center; }
 .art-in { --art: .76; position: relative; width: 112px; height: 92px; display: grid; place-items: center; scale: var(--art); transition: transform var(--t-state) var(--ease-over); }
-.game-card:hover .art-in { transform: scale(1.05); }
+.game-card:hover .art-in { transform: scale(1.04); }
 
 .uc {
   position: absolute; width: 44px; height: 66px; border-radius: 8px;
-  border: 2.5px solid #fffdf7; box-shadow: 0 6px 14px rgba(0, 0, 0, .42), 0 0 0 1px rgba(29, 26, 22, .6);
+  border: 2.5px solid #ffffff; box-shadow: 0 8px 18px rgba(0, 0, 0, .18), 0 0 0 1px rgba(0, 0, 0, .12);
+  transition: transform 320ms var(--ease-over), rotate 320ms var(--ease-over);
 }
-.uc::after { content: ""; position: absolute; inset: 10px 6px; border-radius: 50%; background: rgba(255, 253, 247, .92); rotate: 30deg; }
+.uc::after { content: ""; position: absolute; inset: 10px 6px; border-radius: 50%; background: rgba(255, 255, 255, .94); rotate: 30deg; }
 .uc.r { background: var(--red); rotate: -24deg; translate: -26px 6px; }
 .uc.y { background: var(--yellow); rotate: -8deg; translate: -9px -2px; }
 .uc.g { background: var(--green); rotate: 8deg; translate: 9px -2px; }
 .uc.b { background: var(--blue); rotate: 24deg; translate: 26px 6px; }
+.game-card:hover .uc.r { rotate: -30deg; transform: translate(-4px, -2px); }
+.game-card:hover .uc.y { rotate: -11deg; transform: translate(-1px, -6px); }
+.game-card:hover .uc.g { rotate: 11deg; transform: translate(1px, -6px); }
+.game-card:hover .uc.b { rotate: 30deg; transform: translate(4px, -2px); }
 
 .mini-board {
   position: relative; width: 84px; height: 84px; rotate: -5deg;
-  background: #d7ecd4; border: 3px solid var(--ink); border-radius: 8px; box-shadow: 0 8px 18px rgba(0, 0, 0, .46);
+  background: #e1f1df; border: 2.5px solid #1d1d1f; border-radius: 10px; box-shadow: 0 10px 24px rgba(0, 0, 0, .16);
   display: grid; place-items: center;
+  transition: rotate 320ms var(--ease-over), transform 320ms var(--ease-over);
 }
-.mini-board::before { content: ""; position: absolute; inset: 16px; border: 2.5px solid var(--ink); background: #e8f5e5; }
-.mini-board i { position: absolute; height: 14px; border-bottom: 2.5px solid var(--ink); }
+.game-card:hover .mini-board { rotate: -1deg; transform: translateY(-3px); }
+.mini-board::before { content: ""; position: absolute; inset: 16px; border: 2px solid #1d1d1f; background: #eef7ed; }
+.mini-board i { position: absolute; height: 14px; border-bottom: 2px solid #1d1d1f; }
 .mini-board .c1 { top: 0; left: 16px; width: 26px; background: var(--red); }
-.mini-board .c2 { top: 0; right: 16px; width: 22px; background: var(--yellow); border-left: 2.5px solid var(--ink); }
-.mini-board .c3 { bottom: 0; left: 16px; width: 24px; background: #8a5a3b; border-top: 2.5px solid var(--ink); border-bottom: 0; }
-.mini-board .c4 { bottom: 0; right: 16px; width: 24px; background: #1f4fa8; border-top: 2.5px solid var(--ink); border-bottom: 0; }
-.mini-board b { position: relative; font: 900 1.6rem var(--font-card); color: var(--green); -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; }
+.mini-board .c2 { top: 0; right: 16px; width: 22px; background: var(--yellow); border-left: 2px solid #1d1d1f; }
+.mini-board .c3 { bottom: 0; left: 16px; width: 24px; background: #8a5a3b; border-top: 2px solid #1d1d1f; border-bottom: 0; }
+.mini-board .c4 { bottom: 0; right: 16px; width: 24px; background: var(--blue); border-top: 2px solid #1d1d1f; border-bottom: 0; }
+.mini-board b { position: relative; font: 800 1.55rem var(--font-display); color: #1b7f37; }
 
-.mini-ludo { position: relative; width: 84px; height: 84px; rotate: 5deg; display: grid; grid-template-columns: 1fr 1fr; background: #fffdf7; border: 3px solid var(--ink); border-radius: 10px; box-shadow: 0 8px 18px rgba(0, 0, 0, .46); overflow: hidden; }
-.mini-ludo .q { border: 1.5px solid var(--ink); }
+.mini-ludo { position: relative; width: 84px; height: 84px; rotate: 5deg; display: grid; grid-template-columns: 1fr 1fr; background: #ffffff; border: 2.5px solid #1d1d1f; border-radius: 12px; box-shadow: 0 10px 24px rgba(0, 0, 0, .16); overflow: hidden; transition: rotate 320ms var(--ease-over), transform 320ms var(--ease-over); }
+.game-card:hover .mini-ludo { rotate: 1deg; transform: translateY(-3px); }
+.mini-ludo .q { border: 1px solid rgba(0, 0, 0, .18); }
 .mini-ludo .r { background: var(--red); } .mini-ludo .g { background: var(--green); }
 .mini-ludo .y { background: var(--blue); } .mini-ludo .b { background: var(--yellow); }
-.mini-ludo b { position: absolute; inset: 30px; background: #fffdf7; border: 2.5px solid var(--ink); rotate: 45deg; }
+.mini-ludo b { position: absolute; inset: 30px; background: #ffffff; border: 2px solid #1d1d1f; rotate: 45deg; transition: rotate 380ms var(--ease-over); }
+.game-card:hover .mini-ludo b { rotate: 135deg; }
 
-/* Updated to match the bright cream + meadow-green Ludo-style Checkers board */
-.mini-checkers { position: relative; width: 84px; height: 84px; rotate: -5deg; display: grid; grid-template-columns: 1fr 1fr; background: #fffdf7; border: 3px solid var(--ink); border-radius: 10px; box-shadow: 0 8px 18px rgba(0, 0, 0, .46); overflow: hidden; }
-.mini-checkers .c.d { background: #529e68; }
-.mini-checkers .p { position: absolute; width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 3px 6px rgba(0, 0, 0, .4); }
-.mini-checkers .p.w { left: 7px; bottom: 7px; background: radial-gradient(circle at 35% 30%, #ffffff, #e5dac2); border: 2.5px solid #1d1a16; }
-.mini-checkers .p.b { right: 7px; top: 7px; background: radial-gradient(circle at 35% 30%, #525d6b, #1d2229); border: 2.5px solid #1d1a16; }
+/* Timeless warm sandstone & white checkerboard (no green!) */
+.mini-checkers { position: relative; width: 84px; height: 84px; rotate: -5deg; display: grid; grid-template-columns: 1fr 1fr; background: #ffffff; border: 2.5px solid #1d1d1f; border-radius: 12px; box-shadow: 0 10px 24px rgba(0, 0, 0, .16); overflow: hidden; transition: rotate 320ms var(--ease-over), transform 320ms var(--ease-over); }
+.game-card:hover .mini-checkers { rotate: -1deg; transform: translateY(-3px); }
+.mini-checkers .c.d { background: #c5b197; }
+.mini-checkers .p { position: absolute; width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 3px 8px rgba(0, 0, 0, .24); transition: transform 320ms var(--ease-over); }
+.mini-checkers .p.w { left: 7px; bottom: 7px; background: #ffffff; border: 2.5px solid #1d1d1f; }
+.mini-checkers .p.b { right: 7px; top: 7px; background: #1d1d1f; border: 2.5px solid #48484a; }
+.game-card:hover .mini-checkers .p.w { transform: translate(5px, -5px) scale(1.06); }
+.game-card:hover .mini-checkers .p.b { transform: translate(-5px, 5px) scale(1.06); }
 
-/* Updated to match the bright cream printed 3 Pions board */
-.mini-m3 { position: relative; width: 84px; height: 84px; rotate: 5deg; background: #fffdf7; border: 3px solid var(--ink); border-radius: 12px; box-shadow: 0 8px 18px rgba(0, 0, 0, .46); }
-.mini-m3::before { content: ""; position: absolute; inset: 14px; border: 3px solid #3c362e; border-radius: 2px; }
-.mini-m3 .l1, .mini-m3 .l2 { position: absolute; left: 10px; right: 10px; top: 50%; height: 3px; background: #3c362e; margin-top: -1.5px; }
+.mini-m3 { position: relative; width: 84px; height: 84px; rotate: 5deg; background: #ffffff; border: 2.5px solid #1d1d1f; border-radius: 14px; box-shadow: 0 10px 24px rgba(0, 0, 0, .16); transition: rotate 320ms var(--ease-over), transform 320ms var(--ease-over); }
+.game-card:hover .mini-m3 { rotate: 1deg; transform: translateY(-3px); }
+.mini-m3::before { content: ""; position: absolute; inset: 14px; border: 2.5px solid #3a3a3c; border-radius: 2px; }
+.mini-m3 .l1, .mini-m3 .l2 { position: absolute; left: 10px; right: 10px; top: 50%; height: 2.5px; background: #3a3a3c; margin-top: -1.25px; }
 .mini-m3 .l1 { rotate: 45deg; } .mini-m3 .l2 { rotate: -45deg; }
-.mini-m3 b { position: absolute; width: 19px; height: 19px; border-radius: 50%; border: 2.5px solid #1d1a16; box-shadow: 0 3px 6px rgba(0, 0, 0, .35); transform: translate(-50%, -50%); }
+.mini-m3 b { position: absolute; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #1d1d1f; box-shadow: 0 2px 6px rgba(0, 0, 0, .2); transform: translate(-50%, -50%); transition: transform 320ms var(--ease-over); }
 .mini-m3 .n1 { left: 18px; top: 18px; background: var(--red); }
 .mini-m3 .n2 { left: 50%; top: 50%; background: var(--yellow); }
 .mini-m3 .n3 { left: 66px; top: 66px; background: var(--blue); }
+.game-card:hover .mini-m3 b { transform: translate(-50%, -50%) scale(1.16); }
 
-/* Updated to match the warm cream & gold Ludo-style Undercover tile */
-.mini-uc { position: relative; width: 84px; height: 84px; rotate: -4deg; border-radius: 16px; background: #fffdf7; border: 3px solid #1d1a16; box-shadow: 0 8px 18px rgba(0, 0, 0, .46); }
-.mini-uc .hat { position: absolute; left: 22px; top: 13px; width: 34px; height: 22px; border-radius: 7px 7px 2px 2px; background: var(--gold); border: 2.5px solid #1d1a16; }
-.mini-uc .brim { position: absolute; left: 9px; top: 33px; width: 60px; height: 7px; border-radius: 99px; background: #1d1a16; }
-.mini-uc .eye { position: absolute; top: 47px; width: 17px; height: 17px; border-radius: 50%; background: #fffdf7; border: 3px solid #1d1a16; }
-.mini-uc .eye::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: #1d1a16; }
-.mini-uc .eye.l { left: 17px; } .mini-uc .eye.r { right: 17px; }
+/* Apple dark-tile spy badge */
+.mini-uc { position: relative; width: 84px; height: 84px; rotate: -4deg; border-radius: 18px; background: #1d1d1f; border: 2px solid #1d1d1f; box-shadow: 0 10px 24px rgba(0, 0, 0, .2); transition: rotate 320ms var(--ease-over), transform 320ms var(--ease-over); }
+.game-card:hover .mini-uc { rotate: 0deg; transform: translateY(-3px); }
+.mini-uc .hat { position: absolute; left: 23px; top: 14px; width: 34px; height: 22px; border-radius: 7px 7px 2px 2px; background: #ffffff; transition: transform 320ms var(--ease-over); }
+.mini-uc .brim { position: absolute; left: 10px; top: 34px; width: 60px; height: 6px; border-radius: 99px; background: #ffffff; transition: transform 320ms var(--ease-over); }
+.game-card:hover .mini-uc .hat, .game-card:hover .mini-uc .brim { transform: translateY(-3px) rotate(-3deg); }
+.mini-uc .eye { position: absolute; top: 48px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; }
+.mini-uc .eye::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--primary); transition: transform 320ms var(--ease-over); }
+.game-card:hover .mini-uc .eye::after { transform: translateX(2px); }
+.mini-uc .eye.l { left: 18px; } .mini-uc .eye.r { right: 18px; }
 
 /* ---------- joining & inviting ---------- */
-.hub-cols { display: grid; gap: var(--s4); }
+.hub-cols { display: grid; gap: 18px; }
 .hub-cols .panel { display: grid; gap: var(--s3); align-content: start; }
 .join-note { margin: 0; line-height: 1.48; }
 .addr-none { margin: 0; }
@@ -161,42 +183,36 @@ body { overflow: auto; }
 .room-side { display: grid; justify-items: end; gap: 3px; }
 .game-tag {
   display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px;
-  border-radius: 99px; border: 1px solid currentColor;
-  font-size: 11px; font-weight: 800;
+  border-radius: 99px; font-size: 11px; font-weight: 600;
 }
 .game-tag.uno { background: var(--danger-soft); color: var(--danger-ink); }
 .game-tag.monopoly { background: var(--ok-soft); color: var(--ok-ink); }
 .game-tag.ludo { background: var(--warn-soft); color: var(--warn-ink); }
-.game-tag.checkers { background: rgba(82, 158, 104, .22); color: #9ae6b4; }
-.game-tag.morpion3 { background: rgba(41, 121, 230, .2); color: #93c5fd; }
-.game-tag.undercover { background: rgba(242, 182, 50, .18); color: #fde68a; }
+.game-tag.checkers { background: rgba(140, 114, 80, .14); color: #6e5534; }
+.game-tag.morpion3 { background: var(--accent-soft); color: var(--primary); }
+.game-tag.undercover { background: rgba(29, 29, 31, .09); color: var(--ink); }
 
-/* ---------- desktop / tablet grid ---------- */
+/* ---------- desktop gallery grid ---------- */
 @media (min-width: 760px) {
-  .hub { gap: var(--s5); padding-top: var(--s1); }
-  .hub-head { padding-top: var(--s3); }
-  .dice { --die: 50px; --tile: 14.8px; --pip-r: 4px; height: 60px; gap: 14px; }
-  .games { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
-  .game-card { grid-template-columns: minmax(0, 1fr); align-items: start; align-content: start; gap: var(--s3); padding: 0 0 var(--s4); }
-  .game-card .art { height: 170px; width: 100%; border-bottom: 1px solid var(--hairline); }
+  .hub { gap: 32px; padding-top: 6px; }
+  .hub-head { padding: 16px 0 6px; }
+  .dice { --die: 46px; --tile: 13.5px; --pip-r: 3.6px; height: 54px; gap: 12px; }
+  .games { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+  .game-card { grid-template-columns: minmax(0, 1fr); align-items: start; align-content: start; gap: 16px; padding: 0 0 22px; }
+  /* clean gallery stage above each card: whisper-light neutral canvas, zero loud color washes */
+  .game-card .art { height: 172px; width: 100%; background: #fafafa; border-bottom: 1px solid var(--hairline); }
   .art-in { --art: 1.24; }
-  .game-card.uno .art { background: radial-gradient(ellipse at 50% 60%, rgba(239, 68, 68, .34), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card.mono .art { background: radial-gradient(ellipse at 50% 60%, rgba(45, 168, 92, .32), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card.ludo .art { background: radial-gradient(ellipse at 50% 60%, rgba(245, 190, 24, .30), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card.checkers .art { background: radial-gradient(ellipse at 50% 60%, rgba(82, 158, 104, .34), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card.morpion3 .art { background: radial-gradient(ellipse at 50% 60%, rgba(41, 121, 230, .30), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card.undercover .art { background: radial-gradient(ellipse at 50% 60%, rgba(242, 182, 50, .28), transparent 72%), rgba(5, 13, 12, .26); }
-  .game-card .info { display: grid; gap: var(--s2); padding: 0 var(--s4); }
-  .game-card h3 { font-size: 1.62rem; }
-  .game-card p { margin: 0; min-height: calc(1.44em * 2.8); }
+  .game-card .info { display: grid; gap: 8px; padding: 0 22px; }
+  .game-card h3 { font-size: 24px; }
+  .game-card p { margin: 0; min-height: calc(1.43em * 2.8); }
   .card-top { display: block; }
-  .go { position: absolute; top: var(--s3); right: var(--s3); background: rgba(7, 16, 15, .48); }
-  .hub-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+  .go { position: absolute; top: 14px; right: 14px; background: rgba(255, 255, 255, .9); border: 1px solid var(--hairline); }
+  .hub-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 }
 
 @media (max-height: 540px) {
   .dice { display: none; }
   .hub-logo { margin-top: 0; font-size: 2.2rem; }
   .hub-head .tagline { margin-top: var(--s1); }
-  @media (min-width: 760px) { .game-card .art { height: 118px; } }
+  @media (min-width: 760px) { .game-card .art { height: 120px; } }
 }

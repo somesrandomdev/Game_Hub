@@ -229,6 +229,7 @@ function renderYards(tb) {
   for (const el of $$('#yards .yard-name')) {
     const p = seatOf(tb, el.dataset.pid);
     if (!p) continue;
+    el.classList.toggle('turn', playing && p.seat === cur);
     const html = `${seatAvatar(p.id)}<span>${esc(sh.nameOf(p.id))}</span>${p.finished ? icon('check') : ''}`;
     if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   }
@@ -238,8 +239,12 @@ function renderYards(tb) {
 // pieces
 // ================================================================
 
-// A pawn in a 24 × 32 box: head, collar, body and base as one outline, plus a shine on the head.
-const PAWN = '<path d="M12 2.2A5.2 5.2 0 0 1 15.07 11.6H16A1.4 1.4 0 0 1 17.4 13 1.4 1.4 0 0 1 16 14.4H15.1C14.9 17.4 16.2 20.6 17.7 23.4 18.4 24.7 18.5 25.7 18.6 26.6H19.2Q20.8 26.6 20.8 28.2V28.8Q20.8 30.4 19.2 30.4H4.8Q3.2 30.4 3.2 28.8V28.2Q3.2 26.6 4.8 26.6H5.4C5.5 25.7 5.6 24.7 6.3 23.4 7.8 20.6 9.1 17.4 8.9 14.4H8A1.4 1.4 0 0 1 6.6 13 1.4 1.4 0 0 1 8 11.6H8.93A5.2 5.2 0 0 1 12 2.2Z"/><ellipse class="shine" cx="10" cy="5.6" rx="2" ry="1.3" transform="rotate(-32 10 5.6)"/>';
+// A sculpted pawn in a 24 × 32 box: glossy dome depth, soft lower shade, specular rim and shine.
+const PAWN = '<path class="pawn-base" d="M12 2.2A5.2 5.2 0 0 1 15.07 11.6H16A1.4 1.4 0 0 1 17.4 13 1.4 1.4 0 0 1 16 14.4H15.1C14.9 17.4 16.2 20.6 17.7 23.4 18.4 24.7 18.5 25.7 18.6 26.6H19.2Q20.8 26.6 20.8 28.2V28.8Q20.8 30.4 19.2 30.4H4.8Q3.2 30.4 3.2 28.8V28.2Q3.2 26.6 4.8 26.6H5.4C5.5 25.7 5.6 24.7 6.3 23.4 7.8 20.6 9.1 17.4 8.9 14.4H8A1.4 1.4 0 0 1 6.6 13 1.4 1.4 0 0 1 8 11.6H8.93A5.2 5.2 0 0 1 12 2.2Z"/>'
+  + '<path class="pawn-shade" d="M12.2 2.25A5.2 5.2 0 0 1 15.07 11.6H16A1.4 1.4 0 0 1 17.4 13 1.4 1.4 0 0 1 16 14.4H15.1C14.9 17.4 16.2 20.6 17.7 23.4 18.4 24.7 18.5 25.7 18.6 26.6H19.2Q20.8 26.6 20.8 28.2V28.8Q20.8 30.4 19.2 30.4H12.2C13.6 28.4 14 25.2 13.4 21.8 12.8 18.3 12.6 15.2 13.2 12.5 14.8 10.6 15 6 12.2 2.25Z"/>'
+  + '<path class="pawn-rim" d="M8.6 14.4C8.9 17.6 7.7 20.8 6.4 23.5 5.8 24.8 5.6 25.7 5.5 26.6H7.2C7.4 25.4 7.8 24.2 8.5 22.6 9.5 20.1 10.2 17.3 10.1 14.4Z"/>'
+  + '<ellipse class="shine" cx="9.8" cy="5.5" rx="2.05" ry="1.25" transform="rotate(-32 9.8 5.5)"/>'
+  + '<circle class="shine-dot" cx="11.8" cy="8.2" r=".7"/>';
 const pawnSvg = cls => `<svg class="pawn${cls ? ` ${cls}` : ''}" viewBox="0 0 24 32" aria-hidden="true">${PAWN}</svg>`;
 
 const unit = () => $('#board').clientWidth / 15;   // pixels per square
@@ -551,7 +556,11 @@ async function showCapture(ev) {
   vibrate(mine ? [80, 50, 80] : 30);
   if (fxOn()) {
     const at = groundPoint(el);
-    vfx.burst(at.x, at.y, [hexOf(ev.victim), '#ffffff'], { n: 16, speed: 5, life: .5 });
+    const vc = hexOf(ev.victim);
+    vfx.shockwave(at.x, at.y, vc, { from: 4, to: unit() * 2.1, width: 5, life: .48, alpha: .85 });
+    vfx.shockwave(at.x, at.y, '#ffffff', { from: 2, to: unit() * 1.4, width: 3, life: .36, alpha: .9 });
+    vfx.burst(at.x, at.y, [vc, '#ffd23f', '#ffffff'], { n: 22, speed: 6, life: .58 });
+    vfx.shake($('#board'), .35);
   }
   sh.bubble(el, t('bubble.captured'), 'bad');
   await sleep(fxOn() ? 170 : 40);
@@ -591,13 +600,13 @@ function rollDie(value, gen) {
   }
   if (how === 'calm') die.animate([{ opacity: .4 }, { opacity: 1 }], { duration: 260 });
   else die.animate([
-    { transform: 'translateY(0) rotate(0deg)', offset: 0, easing: 'cubic-bezier(.4,0,.8,.6)' },
-    { transform: 'translateY(-24px) rotate(-14deg)', offset: .25, easing: 'cubic-bezier(.2,.8,.4,1.3)' },
-    { transform: 'translateY(0) rotate(9deg) scale(1.12, .86)', offset: .5, easing: 'ease-out' },
-    { transform: 'translateY(-10px) rotate(-7deg)', offset: .68, easing: 'cubic-bezier(.4,0,.8,.6)' },
-    { transform: 'translateY(0) rotate(3deg) scale(1.1, .88)', offset: .84, easing: 'ease-out' },
+    { transform: 'translateY(0) rotate(0deg) scale(1)', offset: 0, easing: 'cubic-bezier(.4,0,.8,.6)' },
+    { transform: 'translateY(-28px) rotate(-18deg) scale(1.1)', offset: .26, easing: 'cubic-bezier(.2,.8,.4,1.3)' },
+    { transform: 'translateY(0) rotate(11deg) scale(1.15, .83)', offset: .52, easing: 'ease-out' },
+    { transform: 'translateY(-12px) rotate(-7deg) scale(.96, 1.06)', offset: .7, easing: 'cubic-bezier(.4,0,.8,.6)' },
+    { transform: 'translateY(0) rotate(3deg) scale(1.08, .9)', offset: .86, easing: 'ease-out' },
     { transform: 'none', offset: 1 },
-  ], { duration: 520, easing: 'linear' });
+  ], { duration: 560, easing: 'linear' });
   return new Promise(resolve => {
     let n = 0;
     const spin = setInterval(() => {
@@ -607,7 +616,19 @@ function rollDie(value, gen) {
       clearInterval(spin);
       setDie(String(value));
       G.rolling = false;
-      if (value === 6) sh.bubble(die, t('bubble.six'), 'good', 'on');
+      if (value === 6) {
+        sh.bubble(die, t('bubble.six'), 'good', 'on');
+        if (fxOn()) {
+          replay(die, 'rolled-six');
+          const r = die.getBoundingClientRect();
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const tb = watched();
+          const curHex = tb?.current ? hexOf(tb.current) : '#ffcc00';
+          const burstColor = curHex === '#ffffff' ? '#ffcc00' : curHex;
+          vfx.shockwave(cx, cy, burstColor, { from: 18, to: r.width * 1.45, width: 5, life: .52, alpha: .85 });
+          vfx.burst(cx, cy, [burstColor, '#ffd23f', '#ffffff'], { n: 16, speed: 5.5, life: .55 });
+        }
+      }
       placePieces();
       renderControl();
       setTimeout(resolve, 110);
@@ -848,10 +869,12 @@ function renderStandings(g) {
   const before = new Map($$('li', list).map(li => [li.dataset.pid, li.getBoundingClientRect().top]));
   const old = G.scores;
   const pct = n => Math.min(100, (n / target) * 100);
+  const tbNow = watched();
+  const activeId = g.phase === 'play' && tbNow && !tbNow.done ? tbNow.current : null;
   const html = g.standings.map((s, i) => {
     const m = sh.member(s.id);
     const tb = tableOf(s.id);
-    return `<li data-pid="${s.id}" class="${s.id === me() ? 'me' : ''}" style="--pc:${hexOf(s.id)}">
+    return `<li data-pid="${s.id}" class="${s.id === me() ? 'me' : ''}${s.id === activeId ? ' turn' : ''}" style="--pc:${hexOf(s.id)}">
       <span class="rank">${i + 1}</span>${seatAvatar(s.id)}
       <span class="st-main"><span class="st-name">${esc(sh.nameOf(s.id))}${m?.autoplay ? `<span class="tag">${esc(t('tag.autoplay'))}</span>` : ''}${sh.voiceTag(m)}</span>
         <span class="bar"><i style="width:${pct(old.get(s.id) ?? s.score)}%"></i></span></span>
@@ -870,6 +893,8 @@ function renderStandings(g) {
     // the bar grows to the new score, and the points won float up
     requestAnimationFrame(() => { const bar = li.querySelector('.bar i'); if (bar) bar.style.width = `${pct(s.score)}%`; });
     if (s.score > was && fxOn()) {
+      const num = li.querySelector('.st-score b');
+      if (num) replay(num, 'score-pop');
       const plus = document.createElement('span');
       plus.className = 'plus';
       plus.textContent = `+${s.score - was}`;
@@ -985,14 +1010,17 @@ function animateEvent(ev, tb) {
 
 const boardRect = () => $('#board').getBoundingClientRect();
 
-// Getting a piece home: a ring in the player's colour, and the word on the board.
+// Getting a piece home: a golden sparkle burst, concentric rings, and the word on the board.
 function fxHome(ev) {
   sfx.home();
   const el = G.pieces.get(`${ev.player}:${ev.piece}`);
   if (!el || !fxOn()) return;
   const at = groundPoint(el);
-  vfx.shockwave(at.x, at.y, hexOf(ev.player), { from: 3, to: unit() * 2.2, width: 4, life: .55, alpha: .8 });
-  vfx.stamp(el, t('fx.home'), hexOf(ev.player));
+  const pc = hexOf(ev.player);
+  vfx.shockwave(at.x, at.y, '#ffd23f', { from: 4, to: unit() * 2.5, width: 5, life: .65, alpha: .9 });
+  vfx.shockwave(at.x, at.y, pc, { from: 2, to: unit() * 1.9, width: 3.5, life: .5, alpha: .85 });
+  vfx.burst(at.x, at.y, ['#ffd23f', '#fff3a8', pc, '#ffffff'], { n: 26, speed: 6.2, life: .72 });
+  vfx.stamp(el, t('fx.home'), pc);
 }
 
 function describe(ev) {

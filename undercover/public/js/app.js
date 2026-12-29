@@ -32,6 +32,7 @@ const G = {
   revealTimeout: 0,
   skippedRevealSig: '',
   prevMine: false,
+  seenClues: new Set(),
 };
 
 let sh;
@@ -62,7 +63,7 @@ function votersByTarget(votesMap) {
 
 function voterChipsHtml(voters) {
   return voters.map((vid, i) => `
-    <span class="voter-chip" style="animation-delay:${i * 70}ms">
+    <span class="voter-chip" style="--i:${i}">
       ${avatarHtml(sh.member(vid), 'sm')}
       <span>${esc(sh.nameOf(vid))}</span>
     </span>`).join('');
@@ -78,20 +79,27 @@ function maybeShowIntro() {
 
 function renderSecret(g) {
   const card = $('#secret-card');
+  const flipped = g.inGame && G.wordHidden;
   card.disabled = !g.inGame;
-  card.classList.toggle('hidden-word', g.inGame && G.wordHidden);
+  card.classList.toggle('hidden-word', flipped);
   card.classList.toggle('mr-white', g.inGame && g.isMrWhite);
-  $('#sc-eye').innerHTML = !g.inGame ? '' : (G.wordHidden ? EYE_OPEN : EYE_OFF);
+  card.setAttribute('aria-pressed', String(flipped));
+
   $('#sc-label').textContent = t('secret.label');
+  $('#sc-eye').innerHTML = !g.inGame ? '' : EYE_OFF;
+
+  const backLabel = $('#sc-back-label');
+  const backEye = $('#sc-back-eye');
+  const backWord = $('#sc-back-word');
+  const backSub = $('#sc-back-sub');
+  if (backLabel) backLabel.textContent = t('secret.label');
+  if (backEye) backEye.innerHTML = EYE_OPEN;
+  if (backWord) backWord.textContent = t('secret.hidden');
+  if (backSub) backSub.textContent = t('secret.tapShow');
 
   if (!g.inGame) {
     $('#sc-word').textContent = '—';
     $('#sc-sub').textContent = t('secret.spectator');
-    return;
-  }
-  if (G.wordHidden) {
-    $('#sc-word').textContent = t('secret.hidden');
-    $('#sc-sub').textContent = t('secret.tapShow');
     return;
   }
   if (g.isMrWhite) {
@@ -106,9 +114,11 @@ function renderSecret(g) {
 function renderControl(g) {
   const revealing = isRevealing(g);
   const mine = !revealing && (g.canClue || (g.canVote && !g.myVote) || g.canWhiteGuess);
-  const urgent = (!revealing && g.stage === 'whiteGuess') || (revealing && g.lastVotes?.outcome === 'eliminated');
+  const whiteTension = !revealing && g.stage === 'whiteGuess';
+  const urgent = whiteTension || (revealing && g.lastVotes?.outcome === 'eliminated');
   $('#control').classList.toggle('my-turn', (mine || revealing) && !urgent);
   $('#control').classList.toggle('urgent', urgent);
+  $('#control').classList.toggle('white-tension', whiteTension);
 
   let turnLabel = '';
   let status = '';
@@ -215,7 +225,10 @@ function renderSuspects(g) {
       speechHtml = `<div class="speech thinking"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
     } else if (latest) {
       const stale = !revealing && g.stage === 'describe' && latest.cycle < g.cycle;
-      speechHtml = `<div class="speech${stale ? ' muted-clue' : ''}">« ${esc(clueText(latest))} »</div>`;
+      const clueKey = `${g.id}:${g.round}:${p.id}:${latest.cycle}:${p.clues.length}`;
+      const isNew = !G.seenClues.has(clueKey);
+      if (isNew) G.seenClues.add(clueKey);
+      speechHtml = `<div class="speech${stale ? ' muted-clue' : ''}${isNew ? ' clue-pop' : ''}">« ${esc(clueText(latest))} »</div>`;
     } else {
       speechHtml = `<div class="speech empty">…</div>`;
     }
@@ -290,7 +303,7 @@ function renderVoteHistoryHtml(history) {
         <span class="rv-arrow">→</span>
         <span class="rv-target">${avatarHtml(sh.member(targetId), 'sm')}<span>${esc(sh.nameOf(targetId))} (${voters.length})</span></span>
       </div>`).join('');
-    return `<div class="rv-round">
+    return `<div class="rv-round" style="--ri:${idx}">
       <div class="rv-head"><span>${esc(t('res.cycle', { n: idx + 1 }))}</span><small>${esc(outcomeText)}</small></div>
       ${rows}
     </div>`;
@@ -361,11 +374,11 @@ function maybeShowResults(g) {
   const r = g.roundResult;
   const title = t(`res.side.${r.winningSide}`);
   const sub = t(`res.reason.${r.reason}`);
-  const rows = [...g.players].sort((a, b) => b.score - a.score).map(p => {
+  const rows = [...g.players].sort((a, b) => b.score - a.score).map((p, idx) => {
     const role = r.roles[p.id];
     const pts = r.awarded[p.id] ? `+${r.awarded[p.id]}` : '';
     return `<tr class="${r.winners.includes(p.id) ? 'winner' : ''}${p.id === me() ? ' me' : ''}">
-      <td class="who">${avatarHtml(sh.member(p.id), 'sm')}<span>${esc(sh.nameOf(p.id))}</span><span class="tag role-${role}">${esc(t(`role.${role}`))}</span></td>
+      <td class="who">${avatarHtml(sh.member(p.id), 'sm')}<span>${esc(sh.nameOf(p.id))}</span><span class="tag role-${role}" style="--ri:${idx}">${esc(t(`role.${role}`))}</span></td>
       <td class="num">${pts ? `<span class="tag ok">${pts}</span> ` : ''}${esc(t('side.pts', { n: p.score }))}</td>
     </tr>`;
   }).join('');
@@ -412,6 +425,7 @@ function tickTimer() {
 
   if (isRevealing(g)) {
     bar.classList.remove('hidden');
+    bar.classList.add('revealing');
     const left = Math.max(0, g.revealUntil - now());
     const frac = Math.min(1, left / REVEAL_MS);
     bar.firstElementChild.style.transform = `scaleX(${frac.toFixed(4)})`;
@@ -419,6 +433,7 @@ function tickTimer() {
     if (left > 0 && !sh.paused) G.timerRaf = requestAnimationFrame(tickTimer);
     return;
   }
+  bar.classList.remove('revealing');
 
   if (g.phase !== 'play' || !g.settings.turnTimer) {
     bar.classList.add('hidden');
@@ -447,6 +462,7 @@ sh = createShell({
       G.logEvents = [];
       G.wordHidden = false;
       G.skippedRevealSig = '';
+      G.seenClues.clear();
       sh.clearLog();
     }
     if (!g) {
@@ -463,8 +479,17 @@ sh = createShell({
       G.lastSeq = 0;
       G.wordHidden = false;
       G.skippedRevealSig = '';
+      G.seenClues.clear();
       if (!boot) { G.logEvents = []; sh.clearLog(); }
       maybeShowIntro();
+    }
+    if (boot) {
+      for (const p of g.players) {
+        if (p.clues.length) {
+          const latest = p.clues[p.clues.length - 1];
+          G.seenClues.add(`${g.id}:${g.round}:${p.id}:${latest.cycle}:${p.clues.length}`);
+        }
+      }
     }
     sh.setRound(t('side.target', { n: g.settings.target }));
     renderSecret(g);

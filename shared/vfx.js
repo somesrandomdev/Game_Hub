@@ -16,11 +16,11 @@ export const perf = { quality: BASE_QUALITY };
 const scaled = n => Math.max(1, Math.round(n * perf.quality));
 
 export const PALETTE = {
-  red: '#ff5a52', yellow: '#ffd23f', green: '#3ddc84', blue: '#4ea1ff', wild: '#ffffff',
-  pink: '#ff5cb8', teal: '#2ee6d6', orange: '#ff9a3c', purple: '#b388ff',
+  red: '#e5322d', yellow: '#f5b400', green: '#2fa84f', blue: '#0071e3', wild: '#1d1d1f',
+  pink: '#e8389a', teal: '#14a3a3', orange: '#f2711c', purple: '#7b3fc4',
 };
 const RAINBOW = [PALETTE.red, PALETTE.yellow, PALETTE.green, PALETTE.blue];
-export const colorsFor = color => (color && PALETTE[color] && color !== 'wild' ? [PALETTE[color], '#ffffff'] : RAINBOW);
+export const colorsFor = color => (color && PALETTE[color] && color !== 'wild' ? [PALETTE[color], '#f5b400', '#1d1d1f'] : RAINBOW);
 
 // ---------------- one animation loop for everything ----------------
 // Particles, shockwaves and card flights all advance in a single requestAnimationFrame
@@ -105,7 +105,7 @@ function draw(dt) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   dirty = parts.length > 0 || rings.length > 0; // one more clear after the last particle dies
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = 'source-over';
   ctx.lineCap = 'round';
 
   for (let i = rings.length - 1; i >= 0; i--) {
@@ -114,9 +114,9 @@ function draw(dt) {
     const k = r.t / r.life;
     if (k >= 1) { rings.splice(i, 1); continue; }
     const ease = 1 - (1 - k) ** 3;
-    ctx.globalAlpha = (1 - k) * r.alpha;
+    ctx.globalAlpha = (1 - k) * (1 - k) * r.alpha;
     ctx.strokeStyle = r.color;
-    ctx.lineWidth = Math.max(0.5, r.width * (1 - k));
+    ctx.lineWidth = Math.max(1, r.width * (1 - k * 0.72));
     ctx.beginPath();
     ctx.arc(r.x, r.y, Math.max(0, r.from + (r.to - r.from) * ease), 0, Math.PI * 2);
     ctx.stroke();
@@ -132,32 +132,32 @@ function draw(dt) {
     p.vy = p.vy * drag + p.grav * dt * 60;
     p.x += p.vx * dt * 60;
     p.y += p.vy * dt * 60;
-    ctx.globalAlpha = (1 - k) ** 1.5;
+    ctx.globalAlpha = Math.max(0, (1 - k) ** 1.35);
     if (p.streak) {
       ctx.strokeStyle = p.color;
-      ctx.lineWidth = p.size * (1 - k * 0.6);
+      ctx.lineWidth = Math.max(1.2, p.size * (1 - k * 0.55));
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(p.x - p.vx * p.streak, p.y - p.vy * p.streak);
       ctx.stroke();
     } else if (p.flutter) {
-      // confetti: a paper strip that spins and flips as it falls
+      // confetti: a crisp paper ribbon that tumbles as it falls
       p.spin += p.flutter * dt * 60;
       const c = Math.cos(p.spin);
       const s = Math.sin(p.spin);
       ctx.fillStyle = p.color;
       ctx.setTransform(dpr * c, dpr * s, -dpr * s, dpr * c, dpr * p.x, dpr * p.y);
-      ctx.fillRect(-p.size / 2, -p.size * 0.7, p.size, p.size * 1.4 * Math.cos(p.spin * 2));
+      ctx.fillRect(-p.size / 2, -p.size * 0.72, p.size, p.size * 1.44 * Math.cos(p.spin * 2));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     } else {
-      // squares are much cheaper than arcs and look the same at this size
-      const sz = p.size * (1 - k * 0.5);
+      const sz = Math.max(1.2, p.size * (1 - k * 0.45));
       ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - sz, p.y - sz, sz * 2, sz * 2);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = 'source-over';
 }
 
 function add(p) {
@@ -219,7 +219,7 @@ export function firework(x, y) {
 export function confetti(duration = 4000) {
   if (motion.reduced) return;
   ensureCanvas();
-  const colors = ['#e5322d', '#f5b800', '#2f9e4f', '#1f6fd1', '#ffffff'];
+  const colors = ['#e5322d', '#f5b400', '#2fa84f', '#0071e3', '#af52de', '#1d1d1f'];
   for (let i = 0; i < scaled(220); i++) {
     add({
       x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.5,
@@ -277,7 +277,7 @@ export function flyArc(el, from, to, { duration = 520, delay = 0, rotFrom = 0, r
     node.className = 'flip3d';
     const back = el.ownerDocument.createElement('div');
     back.className = 'card back flip-back';
-    back.innerHTML = '<span class="oval"></span><span class="logo">UNO</span>';
+    back.innerHTML = '<span class="back-frame"></span><span class="oval"></span><span class="logo">UNO</span>';
     el.classList.add('flip-face');
     node.append(back, el);
   }

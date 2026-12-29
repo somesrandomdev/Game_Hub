@@ -70,8 +70,8 @@ const gi = (name, cls = '') => svgIcon(I[name] || '', cls);
 const markOf = name => (I[name] ? gi(name) : icon(name));
 const sqIcon = sq => ({ chance: 'chance', chest: 'chest', tax: 'coins', rail: 'rail', parking: 'car', gotojail: 'tojail', go: 'go' }[sq.type] || (sq.i === 12 ? 'bulb' : 'drop'));
 
-const HOUSE = '<svg class="house" viewBox="0 0 12 10" aria-hidden="true"><path d="M6 1 11 5H9.6V9H2.4V5H1z"/></svg>';
-const HOTEL = '<svg class="hotel" viewBox="0 0 20 10" aria-hidden="true"><rect x="1" y="1.5" width="18" height="7" rx="1"/></svg>';
+const HOUSE = '<svg class="house" viewBox="0 0 12 10" aria-hidden="true"><path class="h-base" d="M6 1 11 5H9.6V9H2.4V5H1z"/><path class="h-shade" d="M6 5h3.6v4H6z"/><path class="h-roof" d="M6 1 11 5H6z"/></svg>';
+const HOTEL = '<svg class="hotel" viewBox="0 0 20 10" aria-hidden="true"><rect class="ht-base" x="1" y="1.5" width="18" height="7" rx="1.2"/><rect class="ht-roof" x="1.6" y="2.1" width="16.8" height="2.4" rx=".6"/><rect class="ht-shade" x="10" y="1.5" width="8.5" height="7" rx=".6"/></svg>';
 const bldHtml = h => (h === 5 ? HOTEL : HOUSE.repeat(h));
 
 // How a token travels. A hidden tab shows nothing (tokens just move). With reduced motion
@@ -102,6 +102,8 @@ const G = {
   resultsKey: null,
   cardTimer: 0,
   boardSig: '',
+  prevHouses: null,
+  prevCash: new Map(),
   timerRaf: 0,
   lastTickSec: -1,
 };
@@ -205,6 +207,8 @@ function renderBoard(g) {
   const sig = JSON.stringify([g.owner, g.houses, g.mortgaged, g.offer, g.auction?.square, g.settings.freeParking, g.pot, g.players.map(p => sh.member(p.id)?.color), document.documentElement.lang]);
   if (sig === G.boardSig) return;
   G.boardSig = sig;
+  const prevH = G.prevHouses;
+  const freshHouses = Boolean(prevH);
   for (const el of $$('#board .tile')) {
     const i = Number(el.dataset.sq);
     const sq = SQ[i];
@@ -215,7 +219,14 @@ function renderBoard(g) {
     el.classList.toggle('offer', (g.phase === 'play' && g.offer === i) || g.auction?.square === i);
     if (owner) el.style.setProperty('--owner', colorOf(owner)); else el.style.removeProperty('--owner');
     const bld = $('.bld', el);
-    if (bld) bld.innerHTML = bldHtml(g.houses[i]);
+    if (bld) {
+      const count = g.houses[i];
+      bld.innerHTML = bldHtml(count);
+      if (freshHouses && count > (prevH[i] || 0) && fxOn()) {
+        const piece = bld.lastElementChild;
+        if (piece) piece.classList.add('pop');
+      }
+    }
     const pot = $('.pot', el);
     if (pot) pot.textContent = g.settings.freeParking && g.pot ? money(g.pot) : '';
     let state = '';
@@ -224,6 +235,7 @@ function renderBoard(g) {
     const label = `${sqName(i)}. ${state}. ${t('tile.card')}`;
     if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
   }
+  G.prevHouses = g.houses.slice();
 }
 
 // ================================================================
@@ -476,7 +488,18 @@ async function goTo(ev, bonus) {
       await leg(at, 640, 'fly');
       paid();
     }
-  } finally { el.classList.remove('walking'); }
+  } finally {
+    el.classList.remove('walking');
+    if (how !== 'still') {
+      const dest = $(`#board .tile[data-sq="${ev.to}"]`);
+      if (dest) {
+        dest.style.setProperty('--land-c', colorOf(id));
+        dest.classList.remove('landed');
+        void dest.offsetWidth;
+        dest.classList.add('landed');
+      }
+    }
+  }
 }
 
 // ================================================================
@@ -509,15 +532,25 @@ function rollDice(d) {
     clearInterval(spin);
     setFaces(d);
     G.rolling = false;
+    if (d[0] === d[1] && fxOn()) {
+      const diceBox = $('#dice');
+      diceBox.classList.remove('doubles');
+      void diceBox.offsetWidth;
+      diceBox.classList.add('doubles');
+      const r = diceBox.getBoundingClientRect();
+      vfx.shockwave(r.left + r.width / 2, r.top + r.height / 2, '#ffcc00', { from: 12, to: r.width * 1.15, width: 4, life: .5, alpha: .85 });
+    }
   };
   if (!full) return new Promise(resolve => setTimeout(() => { done(); resolve(); }, ms));
   const frames = [
-    { transform: 'translate(0, 0) rotate(0deg) scale(1)' },
-    { transform: 'translate(-5px, -14px) rotate(-160deg) scale(1.14)', offset: .35 },
-    { transform: 'translate(5px, -7px) rotate(-310deg) scale(.96)', offset: .7 },
-    { transform: 'translate(0, 0) rotate(-360deg) scale(1)' },
+    { transform: 'translate(0, 0) rotate(0deg) scale(1)', offset: 0 },
+    { transform: 'translate(-6px, -18px) rotate(-175deg) scale(1.18)', offset: .34 },
+    { transform: 'translate(5px, -9px) rotate(-325deg) scale(.98)', offset: .64 },
+    { transform: 'translate(0, 0) rotate(-360deg) scale(1.12, .88)', offset: .82 },
+    { transform: 'translate(0, -3px) rotate(-360deg) scale(.96, 1.05)', offset: .92 },
+    { transform: 'translate(0, 0) rotate(-360deg) scale(1)', offset: 1 },
   ];
-  return Promise.all(dice.map((el, i) => el.animate(frames, { duration: ms, delay: i * 40, easing: 'ease-out' }).finished.catch(() => {}))).then(done);
+  return Promise.all(dice.map((el, i) => el.animate(frames, { duration: ms + 60, delay: i * 45, easing: 'ease-out' }).finished.catch(() => {}))).then(done);
 }
 
 function hideCard() {
@@ -530,9 +563,17 @@ function hideCard() {
 async function showCard(ev) {
   const pop = $('#card-pop');
   clearTimeout(G.cardTimer);
-  pop.className = `card-pop ${ev.deck}`;
+  const deckEl = $(`.deck.${ev.deck}`);
+  if (deckEl && fxOn()) {
+    deckEl.classList.remove('drawing');
+    void deckEl.offsetWidth;
+    deckEl.classList.add('drawing');
+  }
+  pop.className = 'card-pop hidden';
   pop.innerHTML = `<div class="cp-head">${esc(t(ev.deck === 'chance' ? 'deck.chance' : 'deck.chest'))}</div>
     <p>${esc(t(`${ev.deck}.${ev.card}`))}</p><small>${esc(sh.nameOf(ev.player, false))}</small>`;
+  void pop.offsetWidth;
+  pop.className = `card-pop ${ev.deck}`;
   sfx.card();
   // less long when it is my move to make: the card covers the buttons
   G.cardTimer = setTimeout(hideCard, game()?.actor === me() ? 3400 : 5200);
@@ -724,7 +765,7 @@ function logEvent(ev, keep = true) {
 // ================================================================
 
 function forget() {
-  Object.assign(G, { gameId: null, lastSeq: 0, logEvents: [], story: [], shown: {}, deed: null, sheet: null, trade: null, auctionSeen: null, offerSeen: null, resultsKey: null, boardSig: '' });
+  Object.assign(G, { gameId: null, lastSeq: 0, logEvents: [], story: [], shown: {}, deed: null, sheet: null, trade: null, auctionSeen: null, offerSeen: null, resultsKey: null, boardSig: '', prevHouses: null, prevCash: new Map() });
   G.tokens.forEach(el => el.remove());
   G.tokens.clear();
   G.at.clear();
@@ -936,7 +977,21 @@ function renderPlayers(g) {
     </button>`;
   }).join('');
   setHtml($('#players'), html);
-  for (const p of g.players) if (sh.voice.isSpeaking(p.id)) $(`#players [data-pid="${p.id}"]`)?.setAttribute('data-speaking', '');
+  for (const p of g.players) {
+    const row = $(`#players [data-pid="${p.id}"]`);
+    if (sh.voice.isSpeaking(p.id)) row?.setAttribute('data-speaking', '');
+    const was = G.prevCash.get(p.id);
+    if (was !== undefined && was !== p.cash && !p.bankrupt && fxOn()) {
+      const cashEl = row?.querySelector('.pl-cash');
+      if (cashEl) {
+        const cls = p.cash > was ? 'cash-up' : 'cash-down';
+        cashEl.classList.remove('cash-up', 'cash-down');
+        void cashEl.offsetWidth;
+        cashEl.classList.add(cls);
+      }
+    }
+    G.prevCash.set(p.id, p.cash);
+  }
   // the trade button is there when a trade is possible
   $('#btn-trade').classList.toggle('hidden', !canTrade());
 }
